@@ -91,6 +91,19 @@ const JUDGE_SCHEMA = {
   required: ['new_terms', 'new_facts', 'next_queue', 'stop', 'stop_reason'],
 }
 
+// Search worker on the bach:web-searcher agent type. Its explicit tools list loads WebSearch
+// upfront, so the agent skips the ToolSearch turn. Falls back to the default subagent if the
+// type is unavailable.
+let searcherType = 'bach:web-searcher'
+async function searchAgent(q) {
+  const opts = { label: `search ${q.qid}`, phase: 'Search', model: 'haiku', effort: 'low', schema: SEARCH_SCHEMA }
+  if (searcherType) {
+    try { return await agent(searchPrompt(q), { ...opts, agentType: searcherType }) }
+    catch (e) { log(`web-searcher agent type unavailable (${e}); using the default subagent`); searcherType = null }
+  }
+  return agent(searchPrompt(q), opts)
+}
+
 // ---------------- prompts ----------------
 const searchPrompt = (q) => `You are a search-and-screen worker in a web research run. Work fast; do not research beyond these steps.
 ${CTX}
@@ -215,7 +228,7 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   await pipeline(
     queries,
     // stage 1: search + screen (one Haiku per query)
-    (q) => agent(searchPrompt(q), { label: `search ${q.qid}`, phase: 'Search', model: 'haiku', effort: 'low', schema: SEARCH_SCHEMA }),
+    (q) => searchAgent(q),
     // stage 2: dedupe in-script (single-threaded, race-free), cap, then stream each URL through fetch+harvest
     (res, q) => {
       const results = (res && res.results) || []

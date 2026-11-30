@@ -153,5 +153,6 @@ When the workflow-completion notification arrives, `CronDelete` the job first, t
 | `scripts/digest.py` | Interim snapshots: prints progress plus notes/judge passes not yet digested; `--mark` commits them; `--all` replays everything |
 | `scripts/record.py` | Rebuilds every CSV from the JSON files (file-locked); `--check` validates an item and computes harvest recall |
 | `references/outcome-types.json` | Columns and harvest hints per outcome type |
+| `../../agents/web-searcher.md` | Agent type for search workers. Its `tools` list loads WebSearch upfront, so a search skips the ToolSearch turn |
 
 Run folder: `run.json`, `args.json`, `queries.csv`, `sources.csv`, `terms.csv`, `rounds.csv`, `analysis_<type>.csv`, `search/`, `pages/`, `fetch/`, `notes/`, `judge/`, `snapshots/` (`interim.md`, `state.json`), `report.md`, `report.html`.
