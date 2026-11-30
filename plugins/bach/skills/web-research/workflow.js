@@ -1,11 +1,11 @@
 export const meta = {
   name: 'web-research',
-  description: 'Streaming web research: search+screen per query, fetch+harvest per URL, early and final Opus judge per round, CSV evidence trail',
+  description: 'Streaming web research: search+screen per query, fetch+harvest per URL, one Opus judge per round, CSV evidence trail',
   whenToUse: 'Invoked by the web-research skill after the Frame step; needs args from run.json',
   phases: [
     { title: 'Search', detail: 'Haiku per query: WebSearch + screen', model: 'haiku' },
     { title: 'Pages', detail: 'Haiku per URL: fetch to disk + verbatim harvest (Sonnet re-harvest on low recall)', model: 'haiku' },
-    { title: 'Judge', detail: 'Opus low: early judge at 50% notes, final judge at 100%', model: 'opus' },
+    { title: 'Judge', detail: 'Opus low: one judge per round, once all notes are in', model: 'opus' },
   ],
 }
 
@@ -167,14 +167,13 @@ ${harvestSteps(u, `The previous harvest missed these marked-up terms, among othe
 
 Return status "ok", method "reharvest", and recall, l1_terms, missing from the check output.`
 
-const judgePrompt = (round, phase, sids, priorQueries) => `You are the ${phase === 'interim' ? 'EARLY' : 'FINAL'} judge for round ${round} of a web research run. Effort is low: be decisive, batch your reading, do not search the web.
+const judgePrompt = (round, sids, priorQueries) => `You are the judge for round ${round} of a web research run. Effort is low: be decisive, batch your reading, do not search the web.
 ${CTX}
 Outcome types: ${(A.types || []).join(', ')}
 
 Read:
 - ${RUN}/terms.csv (terms from earlier rounds; empty in round 1)
 - the harvest notes of this round: ${sids.map(s => `notes/${s}.json`).join(', ')} (all under ${RUN})
-${phase === 'final' ? `- ${RUN}/judge/${round}-interim.json if it exists: build on it rather than redoing it` : ''}
 You may open a raw page (${RUN}/pages/<sid>.md) only if a note looks thin.
 
 Do:
@@ -184,15 +183,13 @@ Do:
 4. new_facts = number of claims in this round's notes that add information not already known from earlier rounds.
 5. Expand queries (origin "expand"), only when warranted: contradiction between sources -> query for a primary source; an important single-source claim -> corroboration query; a key number -> query for its original source and date; recency gap -> query with "latest" or the current year; only vendor or one-sided sources -> a "limitations", "criticism" or "vs" query; a named entity central to the topic -> query for its official page.
 6. next_queue: the queued terms phrased as term + topic context (e.g. "RAG chunking strategy", not "chunking"), plus the expand queries. At most ${MAX_QUERIES}. Never repeat or trivially rephrase these earlier queries: ${JSON.stringify(priorQueries)}
-${phase === 'final'
-    ? `7. Stop check. stop=true if ANY: answered (every key question of the topic has >=2 independent sources); saturation (under 20% of this round's terms are new, or new_facts < 3); drift (most new terms are off-topic). The orchestrator separately enforces the fetch budget and source repetition.`
-    : `7. This is the interim pass: stop must be false. next_queue is provisional.`}
+7. Stop check. stop=true if ANY: answered (every key question of the topic has >=2 independent sources); saturation (under 20% of this round's terms are new, or new_facts < 3); drift (most new terms are off-topic). The orchestrator separately enforces the fetch budget and source repetition.
 
-Write ${RUN}/judge/${round}-${phase}.json with the Write tool:
-{"round":${round},"phase":"${phase}","terms":[{"term":"...","score":7,"freq":3,"centrality":3,"novelty":1,"status":"queued|kept|dropped|expanded","sources":["sid",...]}],
+Write ${RUN}/judge/${round}-final.json with the Write tool:
+{"round":${round},"phase":"final","terms":[{"term":"...","score":7,"freq":3,"centrality":3,"novelty":1,"status":"queued|kept|dropped|expanded","sources":["sid",...]}],
  "new_terms":0,"new_facts":0,"contradictions":[{"topic":"...","sides":["sid: claim","sid: claim"]}],
  "next_queue":[{"query":"...","origin":"term|expand"}],"stop":{"stop":false,"reason":"..."}}
-Then run: ${REC} --check judge/${round}-${phase}.json  (fix and rerun if ok:false)
+Then run: ${REC} --check judge/${round}-final.json  (fix and rerun if ok:false)
 Return new_terms, total_terms_seen, new_facts, next_queue, stop, stop_reason.`
 
 // ---------------- run ----------------
@@ -213,17 +210,6 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   const seenBefore = new Set(seen)
   const sids = []
   let identified = 0, repeated = 0
-  let searchesDone = 0, expected = null, notesDone = 0, early = null
-
-  const maybeEarly = () => {
-    if (early || expected === null || expected < 4) return
-    if (notesDone >= Math.ceil(expected / 2) && notesDone < expected) {
-      const snap = sids.slice()
-      log(`Round ${round}: early judge on ${snap.length}/${expected} notes`)
-      early = agent(judgePrompt(round, 'interim', snap, priorQueries),
-        { label: `early judge r${round}`, phase: 'Judge', model: 'opus', effort: 'low', schema: JUDGE_SCHEMA })
-    }
-  }
 
   await pipeline(
     queries,
@@ -244,8 +230,6 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
         fetched++
         picked.push({ url: r.url, sid: `${q.qid}-${pad(r.rank)}` })
       }
-      searchesDone++
-      if (searchesDone === queries.length) { expected = fetched - rounds.reduce((a, r) => a + r.fetched, 0); maybeEarly() }
       return pipeline(
         picked,
         (u) => worker('research-page', pagePrompt(u), { label: `page ${u.sid}`, phase: 'Pages', model: 'haiku', effort: 'low', schema: PAGE_SCHEMA }),
@@ -258,8 +242,6 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
         },
         (p, u) => {
           if (p && p.status === 'ok') sids.push(u.sid)
-          notesDone++
-          maybeEarly()
           return p
         },
       )
@@ -267,13 +249,12 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   )
 
   const roundFetched = fetched - rounds.reduce((a, r) => a + r.fetched, 0)
-  if (early) await early
   if (!sids.length) {
     rounds.push({ round, queries: queries.length, identified, fetched: roundFetched, included: 0 })
     stopReason = 'no usable pages this round'
     break
   }
-  const j = await agent(judgePrompt(round, 'final', sids, priorQueries),
+  const j = await agent(judgePrompt(round, sids, priorQueries),
     { label: `judge r${round}`, phase: 'Judge', model: 'opus', effort: 'low', schema: JUDGE_SCHEMA })
 
   const repetition = identified ? repeated / identified : 0

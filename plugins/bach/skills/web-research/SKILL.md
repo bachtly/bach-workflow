@@ -19,8 +19,7 @@ A streaming expand-and-read loop. It is fast because it runs cheap agents in par
 | 2 Fetch + harvest | `fetch.py` (curl) → WebFetch fallback; Haiku · low harvests verbatim (`bach:research-page`) | 1 agent per URL, streaming | `pages/`, `fetch/`, `notes/<sid>.json`, `notes/<sid>.struct.json` |
 | — Recall check | `record.py` (L1 script terms vs L2 Haiku terms) | per page | `_recall` in the note |
 | 2b Re-harvest | Sonnet · low | only pages with recall < 0.5 | overwrites the note |
-| 3a Early judge | Opus · low | 1 batch at ≥50% of the round's notes | `judge/<r>-interim.json` |
-| 3b Final judge | Opus · low | 1 batch at 100% (the only barrier) | `judge/<r>-final.json` |
+| 3 Judge | Opus · low | 1 batch per round, once all notes are in (the only barrier) | `judge/<r>-final.json` |
 | 3c Interim snapshot | main loop (you) via `CronCreate` | deeper/deepest only: every 5 min, delta only (`digest.py`) | `snapshots/interim.md`, same HTML artifact URL |
 | 4 Report | main loop (you) | once | `report.md`, HTML artifact (replaces interim, if any) |
 
@@ -80,7 +79,7 @@ The fetch cap is the real limit, and there are no minimum rounds. To override a 
 
 Call `Workflow` with `scriptPath: <skill_dir>/workflow.js` and `args: <the printed JSON object>`. Pass it as a JSON object, not a string.
 
-The script loops over rounds on its own: search+screen → dedupe/cap → fetch+harvest (+ Sonnet re-harvest) → early judge → final judge → stop check → next round. Don't poll its status; you are notified when it finishes. The 5-min snapshot cron (3c, deeper/deepest only) reads files on disk only. If it is interrupted, relaunch with `resumeFromRunId`.
+The script loops over rounds on its own: search+screen → dedupe/cap → fetch+harvest (+ Sonnet re-harvest) → judge → stop check → next round. Don't poll its status; you are notified when it finishes. The 5-min snapshot cron (3c, deeper/deepest only) reads files on disk only. If it is interrupted, relaunch with `resumeFromRunId`.
 
 Stop conditions:
 
@@ -92,8 +91,6 @@ Stop conditions:
 | final judge | **Answered**: every key question has ≥2 independent sources (can stop after round 1) |
 | final judge | **Saturation**: <20% new terms, or <3 new facts |
 | final judge | **Drift**: most new terms are off-topic |
-
-The early judge never stops a run. It only gives an interim `terms.csv` and a provisional queue.
 
 Expand queries come from the judge: contradictions, important single-source claims, key numbers (to find the original source and date), recency gaps, one-sided sources (limitations/vs queries), and central named entities (their official page).
 
@@ -148,7 +145,7 @@ When the workflow-completion notification arrives, `CronDelete` the job first (i
 
 | Path | Purpose |
 |---|---|
-| `workflow.js` | Orchestration (rounds, streaming pipeline, early/final judge, stop logic) and all agent prompts |
+| `workflow.js` | Orchestration (rounds, streaming pipeline, judge, stop logic) and all agent prompts |
 | `../../agents/research-search.md`, `../../agents/research-page.md` | Lean worker agent types: short system prompt, only the tools each step needs, no MCP tools, no CLAUDE.md. If the plugin wasn't reloaded and they are missing, `workflow.js` logs it and falls back to the default agent |
 | `scripts/init_run.py` | Frame → run folder, `run.json`, `args.json`, budgets, outcome-type spec text |
 | `scripts/fetch.py` | curl + HTML→markdown (stdlib only), PDF via `pdftotext`, bot-wall/JS-only detection, L1 terms, `--from-file` for the WebFetch fallback. Exit 0 ok · 3 → WebFetch fallback · 4 hard fail, no fallback (PDFs) |
