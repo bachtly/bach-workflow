@@ -81,6 +81,10 @@ Worst case for one agent, at about 3.75 chars per token:
 
 The one exception is a single first page bigger than `batch_chars`, which goes in on its own (one page per agent, as before). Its size is bounded by the per-page truncation limit.
 
+### Prompt layout
+
+Every agent prompt in `workflow.js` is a static part, then `=== THIS TASK ===`, then that agent's values (query, qid, sids, URLs, round, phase, earlier queries). The static part uses only run-level values (topic, paths, `types_spec`, budget), so it is byte-identical for every agent of one kind in a run. `scripts/test_prompt_prefix.mjs` checks this. Keep new per-agent values below the marker.
+
 ## Procedure
 
 ### 0. Frame (you, low effort, no web calls)
@@ -161,7 +165,8 @@ When the workflow-completion notification arrives, `CronDelete` the job first, t
 
 | Path | Purpose |
 |---|---|
-| `workflow.js` | Orchestration (rounds, streaming pipeline, early/final judge, stop logic) and all agent prompts |
+| `workflow.js` | Orchestration (rounds, streaming pipeline, early/final judge, stop logic) and all agent prompts (static part first, per-agent values last) |
+| `scripts/test_prompt_prefix.mjs` | Runs `workflow.js` with stub agents and checks each prompt kind shares one static prefix: `node scripts/test_prompt_prefix.mjs` |
 | `scripts/init_run.py` | Frame → run folder, `run.json`, `args.json`, budgets, outcome-type spec text |
 | `scripts/fetch.py` | curl + HTML→markdown (stdlib only), PDF via `pdftotext`, bot-wall/JS-only detection, L1 terms, `--from-file` for the WebFetch fallback, `--print` puts the L1 terms and page on stdout so the page agent needs one call, `--batch` fetches up to 5 pages, keeps those within the `batch_chars` budget and lists the rest as deferred, `--show <sid> <k>` prints part k of a kept page. Exit 0 ok · 3 → WebFetch fallback · 4 hard fail, no fallback (PDFs) |
 | `scripts/structural_terms.py` | L1 terms: headings, bold, code, acronyms, capitalised n-grams |
