@@ -4,7 +4,8 @@
 Usage:
   record.py <run_dir>                       rebuild all CSVs
   record.py <run_dir> --check <rel.json>    validate one item file, then rebuild; prints a JSON summary
-                                            (for notes/<sid>.json it also prints L1-vs-L2 recall)
+                                            (for notes/<sid>.json it also prints L1-vs-L2 recall, a logged
+                                            diagnostic only: nothing in the workflow branches on it)
 
 Item files (written by agents):
   run.json                    topic, types, depth, ...
@@ -31,6 +32,7 @@ else:
 
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RECALL_TOP = 20
+RECALL_KINDS = {"acronym", "entity"}  # headings, bold and plain n-grams are mostly page chrome
 
 
 def norm_url(u):
@@ -260,8 +262,12 @@ def rebuild(run_dir):
 
 
 def recall_of(run_dir, sid, note):
+    """Share of the page's top L1 acronyms and named entities that the L2 note mentions.
+
+    Logged only (`_recall` in the note, `recall` in sources.csv); nothing acts on it.
+    """
     struct = read_json(os.path.join(run_dir, "notes", sid + ".struct.json"), {}) or {}
-    l1 = [t for t in struct.get("terms", []) if t.get("kind") != "ngram" or t.get("count", 0) >= 2][:RECALL_TOP]
+    l1 = [t for t in struct.get("terms", []) if t.get("kind") in RECALL_KINDS][:RECALL_TOP]
     if not l1:
         return None, 0, []
     hay = " ".join([json.dumps(note.get("terms", []), ensure_ascii=False),

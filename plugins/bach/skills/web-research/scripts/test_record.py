@@ -42,7 +42,7 @@ class CheckTest(unittest.TestCase):
     def test_unicode_missing_terms_print(self):
         # missing L1 terms outside the Windows ANSI code page used to crash the final print
         self.write("r1q01-02.struct.json", json.dumps({"sid": "r1q01-02", "terms": [
-            {"term": "zero​width", "kind": "bold"}, {"term": "café 中文", "kind": "heading"}]}))
+            {"term": "zero​width", "kind": "entity"}, {"term": "café 中文", "kind": "entity"}]}))
         self.write("r1q01-02.json", json.dumps({"sid": "r1q01-02", "url": "u", "terms": [], "claims": []}))
         code, out = check(self.run_dir, "notes/r1q01-02.json")
         self.assertEqual(code, 0, out)

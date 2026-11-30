@@ -2,6 +2,11 @@
 """L1 harvest: deterministic candidate terms from a markdown page (no model).
 
 Usage: structural_terms.py <page.md>   -> prints JSON {"terms": [{term, count, kind}]}
+
+kind: heading | bold | code | acronym | entity | ngram
+  acronym  short all-caps token, skipping all-caps lines (so not "LEVELS OF AUTONOMY FOR AI AGENTS")
+  entity   capitalised n-gram seen at least once mid-sentence ("by Kevin Feng"), i.e. a name in prose
+  ngram    capitalised n-gram only seen standalone (menus, buttons, list labels, titles)
 """
 import json
 import re
@@ -32,8 +37,8 @@ def extract(md):
         if len(term) < 2 or len(term) > 80 or len(term.split()) > 8 or not re.search(r"[A-Za-z]{2}", term):
             return
         found[term] += 1
-        # strongest signal wins: heading > bold > code > acronym > ngram
-        order = ["heading", "bold", "code", "acronym", "ngram"]
+        # strongest signal wins: heading > bold > code > acronym > entity > ngram
+        order = ["heading", "bold", "code", "acronym", "entity", "ngram"]
         if term not in kinds or order.index(kind) < order.index(kinds[term]):
             kinds[term] = kind
 
@@ -45,15 +50,23 @@ def extract(md):
         add(m.group(1), "code")
     for m in re.finditer(r"\b[A-Z][A-Z0-9&]{1,9}s?\b", md):
         t = m.group(0)
-        if t.rstrip("s") not in STOP_ACRONYMS and not t.isdigit():
-            add(t, "acronym")
+        if t.rstrip("s") in STOP_ACRONYMS or t.isdigit():
+            continue
+        # skip shouty lines ("REGISTER NOW", "LEVELS OF AUTONOMY FOR AI AGENTS"): no lowercase, 2+ caps words
+        a, b = md.rfind("\n", 0, m.start()) + 1, md.find("\n", m.end())
+        line = md[a:b if b >= 0 else len(md)]
+        if not re.search(r"[a-z]{2}", line) and len(re.findall(r"\b[A-Z]{2,}\b", line)) >= 2:
+            continue
+        add(t, "acronym")
     for m in re.finditer(r"\b[A-Z][a-z0-9]+(?:[- ](?:[A-Z][a-z0-9]+|of|for|and|to)){1,3}\b", md):
         words = m.group(0).split()
         if words[0] in STOP_CAPS or words[-1] in {"of", "for", "and", "to"}:
             continue
-        add(m.group(0), "ngram")
+        line_start = md.rfind("\n", 0, m.start()) + 1
+        mid_sentence = re.search(r"[a-z,]\s+$", md[line_start:m.start()])
+        add(m.group(0), "entity" if mid_sentence else "ngram")
 
-    weight = {"heading": 3, "bold": 3, "code": 2, "acronym": 2, "ngram": 1}
+    weight = {"heading": 3, "bold": 3, "code": 2, "acronym": 2, "entity": 1, "ngram": 1}
     ranked = sorted(found, key=lambda t: (-(found[t] * weight[kinds[t]]), t))
     return [{"term": t, "count": found[t], "kind": kinds[t]} for t in ranked[:TOP_N]]
 
