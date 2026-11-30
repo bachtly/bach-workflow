@@ -4,7 +4,7 @@ export const meta = {
   whenToUse: 'Invoked by the web-research skill after the Frame step; needs args from run.json',
   phases: [
     { title: 'Search', detail: 'Haiku per query: WebSearch + screen', model: 'haiku' },
-    { title: 'Pages', detail: 'Haiku per URL: fetch to disk + verbatim harvest (Sonnet re-harvest on low recall)', model: 'haiku' },
+    { title: 'Pages', detail: 'Haiku per batch of up to 5 URLs: fetch to disk + verbatim harvest (Sonnet re-harvest on low recall)', model: 'haiku' },
     { title: 'Judge', detail: 'Opus low: one judge per round, once all notes are in', model: 'opus' },
   ],
 }
@@ -24,6 +24,10 @@ const MAX_RESULTS = B.max_results || 10   // results screened per query
 const MAX_QUERIES = B.max_queries || 8    // queries per round after round 1
 const MAX_ROUNDS = B.max_rounds || 8
 const TERMS_PER_ROUND = B.terms_per_round || 5
+// Pages per page agent. Each agent starts at ~15k (lean research-page) to ~35k tokens of base context, so sharing one across a query's
+// URLs saves that per page. fetch.py --batch caps the page text one agent sees (budget.batch_chars) and
+// DEFERS the rest, which the workflow puts first in that query's next batch.
+const BATCH = Math.min(5, Math.max(1, B.batch_pages || 5))
 const RECALL_MIN = 0.5
 if (!RUN || !SKILL || !A.topic || !(A.queue || []).length) throw new Error('args need run_dir, skill_dir, topic, queue')
 
@@ -66,6 +70,33 @@ async function worker(type, prompt, opts) {
 }
 const pad = n => String(n).padStart(2, '0')
 
+// One page agent per batch of up to BATCH of a query's picked URLs, in rank order. fetch.py defers pages
+// that do not fit the agent's char budget; they go first in the next batch. So batch membership is
+// deterministic, every URL is harvested once or reported failed, and the first page of a batch is never
+// deferred (fetch.py always prints it), so every batch makes progress.
+async function harvestBatches(picked, onPage) {
+  let rest = picked.slice()
+  const done = []
+  while (rest.length) {
+    const batch = rest.slice(0, BATCH)
+    const r = await worker('research-page', batchPrompt(batch), {
+      label: `pages ${batch[0].sid}${batch.length > 1 ? ` +${batch.length - 1}` : ''}`,
+      phase: 'Pages', model: 'haiku', effort: 'low', schema: BATCH_SCHEMA,
+    })
+    const bySid = new Map(((r && r.pages) || []).map(p => [p.sid, p]))
+    // A crashed agent loses only its first page; the rest get another try in the next batch.
+    const deferred = new Set(r ? (r.deferred || []) : batch.map(u => u.sid))
+    const again = batch.filter((u, i) => i > 0 && deferred.has(u.sid) && !bySid.has(u.sid))
+    for (const u of batch) {
+      if (again.includes(u)) continue
+      if (!bySid.has(u.sid)) log(`${u.sid}: no result from its page worker, counted as failed`)
+      done.push(onPage(bySid.get(u.sid) || { status: 'failed' }, u))
+    }
+    rest = [...again, ...rest.slice(batch.length)]
+  }
+  return Promise.all(done)
+}
+
 // ---------------- schemas ----------------
 const SEARCH_SCHEMA = {
   type: 'object',
@@ -81,16 +112,24 @@ const SEARCH_SCHEMA = {
   },
   required: ['results'],
 }
-const PAGE_SCHEMA = {
+const PAGE_PROPS = {
+  status: { type: 'string', enum: ['ok', 'failed'] },
+  method: { type: 'string' },
+  recall: { type: ['number', 'null'] },
+  l1_terms: { type: 'integer' },
+  missing: { type: 'array', items: { type: 'string' } },
+}
+const PAGE_SCHEMA = { type: 'object', properties: PAGE_PROPS, required: ['status'] }
+const BATCH_SCHEMA = {
   type: 'object',
   properties: {
-    status: { type: 'string', enum: ['ok', 'failed'] },
-    method: { type: 'string' },
-    recall: { type: ['number', 'null'] },
-    l1_terms: { type: 'integer' },
-    missing: { type: 'array', items: { type: 'string' } },
+    pages: {
+      type: 'array',
+      items: { type: 'object', properties: { sid: { type: 'string' }, ...PAGE_PROPS }, required: ['sid', 'status'] },
+    },
+    deferred: { type: 'array', items: { type: 'string' } },
   },
-  required: ['status'],
+  required: ['pages', 'deferred'],
 }
 const JUDGE_SCHEMA = {
   type: 'object',
@@ -125,12 +164,13 @@ ${CTX}
 Return the results list (rank, url, include).`
 
 const readFiles = (u) => `Read ${RUN}/pages/${u.sid}.md and ${RUN}/notes/${u.sid}.struct.json (L1 terms a script already found), both in one reply.`
+// sid/url are literal values for one page, or placeholders like <sid> when one prompt covers a batch.
 const harvestSteps = (u, extra, source) => `${source || readFiles(u)}
 Harvest VERBATIM. You are a copier, not a summariser: over-include, never rank, never filter for importance, keep original wording.
 ${extra || ''}
 Write ${RUN}/notes/${u.sid}.json with the Write tool:
 {
- "sid": "${u.sid}", "url": ${JSON.stringify(u.url)}, "title": "...",
+ "sid": "${u.sid}", "url": ${u.urlText || JSON.stringify(u.url)}, "title": "...",
  "published": "YYYY-MM-DD or YYYY or \"\" if not on the page",
  "source_type": "primary | vendor | news | blog | forum | academic | gov | other",
  "quality_flags": ["undated" | "seo" | "vendor-claim" | "thin" | "outdated" ...],
@@ -146,30 +186,43 @@ ${A.types_spec}
 
 In the SAME reply as that Write call, right after it, run: ${REC} --check notes/${u.sid}.json
 (Two tool calls in one message; they run in order, so the check sees the new file.)
-ok:true: return right away, using recall, l1_terms and missing from the check output. No other tool calls.
+ok:true: ${u.next || 'return right away, using recall, l1_terms and missing from the check output. No other tool calls.'}
 ok:false: it names the exact problem (for bad JSON also the text "near" it). Fix only that (Edit; if you have no Edit tool, Write the file again) and rerun the check in the same reply. Retry once.`
 
-const pagePrompt = (u) => `You are a page worker in a web research run: fetch one page to disk, then harvest it. Work fast.
+const batchPrompt = (batch) => `You are a page worker in a web research run: fetch ${batch.length === 1 ? 'one page' : `${batch.length} pages`} to disk in one call, then harvest each page. Work fast.
 ${CTX}
-URL: ${u.url}
+Pages (sid -> URL):
+${batch.map(u => `  ${u.sid} -> ${u.url}`).join('\n')}
 
 STEP 1. Fetch. Run this exact command once (copy it as is, keep the quotes):
-  ${FETCH} ${u.sid} ${shq(u.url)} --print
-Exit 0 means it worked: the output is a JSON line, the L1 terms, then the full page text. Go to step 2.
-Never run fetch.py again for this URL after it exited 0.
-Exit 4 means a hard failure (e.g. a PDF it could not convert). Do NOT use WebFetch; stop and return {"status":"failed","method":"curl"}.
-Exit 3 (any other failure): use the fallback. call WebFetch on the URL with this prompt:
+  ${FETCH} --batch ${batch.map(u => `${u.sid} ${shq(u.url)}`).join(' ')}
+It always exits 0 and prints one JSON line that sorts every sid into one list:
+  printed: fetched and fits this worker's budget. "parts" says how many parts each one has.
+  fallback: the plain fetch failed; get it with WebFetch (step 3).
+  deferred: fetched, but it does not fit this worker's budget. Another worker does it. Do NOT show, read or harvest it.
+  failed: hard failure (e.g. a PDF it could not convert). Do NOT use WebFetch for it.
+Never run the --batch command again.
+
+STEP 2. Show. In ONE reply, run every part of every printed page, all as separate Bash calls in that same reply:
+  ${FETCH} --show <sid> <k>     (for each printed sid, k = 1 .. parts[sid])
+Each part fits on screen. Part 1 starts with the L1 terms a script already found, then the page text runs on through the parts.
+Skip this step if printed is empty.
+
+STEP 3. Harvest each printed page, in order, then each fallback page. ONE page per reply.
+For a fallback page: call WebFetch on its URL with this prompt:
   "Return the full main text of this page as markdown. Keep every heading, list, table, number, name and technical term verbatim. Do not summarise or shorten. Omit navigation, ads and cookie banners."
-Write the returned text to ${RUN}/pages/${u.sid}.md with the Write tool, then run:
-  ${FETCH} ${u.sid} ${shq(u.url)} --from-file --print
-If that also fails, stop and return {"status":"failed","method":"webfetch"}.
+Write the returned text to ${RUN}/pages/<sid>.md with the Write tool, then run that page's command:
+${batch.map(u => `  ${u.sid}: ${FETCH} ${u.sid} ${shq(u.url)} --from-file --print`).join('\n')}
+If that fails, that page is failed (method "webfetch"); go on with the next page.
 
-STEP 2. Harvest.
-${harvestSteps(u, '', `Harvest from what is already in your context: the fetch output (L1 terms a script already found, then the page text between "=== page" and "=== end of page ===") or, after the WebFetch fallback, the text you wrote.
-Do NOT cat, Read or re-fetch the page or the struct file. Only if the fetch output was cut short (no "=== end of page ===" line, or it says the output was saved to a file), Read ${RUN}/pages/${u.sid}.md once.`)}
+For each page (<sid> and <url> are that page's values from the list above):
+${harvestSteps({ sid: '<sid>', urlText: '"<url>"', next: 'go on with the next page. Do not reread earlier pages.' }, '',
+  `Harvest from what is already in your context: that page's parts from step 2 or, after the WebFetch fallback, the text you wrote.
+Do NOT cat, Read or re-fetch a page or a struct file. Only if a part's output says it was saved to a file, Read that file once.`)}
+A page whose check still fails after the retry is failed; go on with the next page. One bad page must not stop the others.
 
-Expected: 3 turns in total. 1) fetch. 2) Write the note + check it, in one reply. 3) return.
-Return status, method (curl or webfetch), and recall, l1_terms, missing from the check output.`
+Expected turns: 1) fetch, 2) show all parts in one reply, 3) one reply per page: Write its note + check it, 4) return.
+Return pages: one entry per printed, fallback and failed sid, with sid, status, method (curl or webfetch), and recall, l1_terms, missing from that page's check output. Return deferred: the deferred list from the fetch output, unchanged.`
 
 const reharvestPrompt = (u, missing) => `You are a re-harvest worker. A cheaper model harvested this page but missed many terms the page clearly marks as important. Redo the harvest properly and overwrite the notes file.
 ${CTX}
@@ -240,21 +293,14 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
         fetched++
         picked.push({ url: r.url, sid: `${q.qid}-${pad(r.rank)}` })
       }
-      return pipeline(
-        picked,
-        (u) => worker('research-page', pagePrompt(u), { label: `page ${u.sid}`, phase: 'Pages', model: 'haiku', effort: 'low', schema: PAGE_SCHEMA }),
-        (p, u) => {
-          if (p && p.status === 'ok' && p.recall !== null && p.recall !== undefined && p.recall < RECALL_MIN && (p.l1_terms || 0) >= 5) {
-            log(`${u.sid}: recall ${p.recall}, Sonnet re-harvest`)
-            return agent(reharvestPrompt(u, p.missing || []), { label: `reharvest ${u.sid}`, phase: 'Pages', model: 'sonnet', effort: 'low', schema: PAGE_SCHEMA })
-          }
-          return p
-        },
-        (p, u) => {
-          if (p && p.status === 'ok') sids.push(u.sid)
-          return p
-        },
-      )
+      return harvestBatches(picked, async (p, u) => {
+        if (p && p.status === 'ok' && p.recall !== null && p.recall !== undefined && p.recall < RECALL_MIN && (p.l1_terms || 0) >= 5) {
+          log(`${u.sid}: recall ${p.recall}, Sonnet re-harvest`)
+          p = await agent(reharvestPrompt(u, p.missing || []), { label: `reharvest ${u.sid}`, phase: 'Pages', model: 'sonnet', effort: 'low', schema: PAGE_SCHEMA })
+        }
+        if (p && p.status === 'ok') sids.push(u.sid)
+        return p
+      })
     },
   )
 
