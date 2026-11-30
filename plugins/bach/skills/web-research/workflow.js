@@ -11,8 +11,12 @@ export const meta = {
 
 // ---------------- args ----------------
 const A = args || {}
-const RUN = A.run_dir
-const SKILL = A.skill_dir
+// Agents run commands in bash (Git Bash on Windows), which eats unquoted backslashes, so Windows paths
+// made every page agent's first fetch.py call fail and get retried. Use forward slashes and quote paths.
+const posix = p => p && String(p).replace(/\\/g, '/')
+const shq = s => `'${String(s).replace(/'/g, `'\\''`)}'`
+const RUN = posix(A.run_dir)
+const SKILL = posix(A.skill_dir)
 const B = A.budget || {}
 const CAP = B.cap || 100                  // total fetches for the whole run
 const PER_QUERY = B.per_query || 5        // max URLs fetched per query
@@ -28,7 +32,8 @@ Purpose: ${A.purpose || 'general understanding'}
 Recency need: ${A.recency || 'none stated'}
 Today: ${A.today}`
 
-const REC = `python3 ${SKILL}/scripts/record.py ${RUN}`
+const REC = `python3 ${shq(SKILL + '/scripts/record.py')} ${shq(RUN)}`
+const FETCH = `python3 ${shq(SKILL + '/scripts/fetch.py')} ${shq(RUN)}`
 
 // ---------------- helpers ----------------
 function normUrl(u) {
@@ -46,7 +51,6 @@ function normUrl(u) {
     return `${m[1].toLowerCase()}://${host}${path}${q.length ? '?' + q.join('&') : ''}`
   } catch (e) { return String(u) }
 }
-const shq = s => `'${String(s).replace(/'/g, `'\\''`)}'`
 const pad = n => String(n).padStart(2, '0')
 
 // ---------------- schemas ----------------
@@ -107,7 +111,8 @@ ${CTX}
    If it prints ok:false, fix the file and run it again.
 Return the results list (rank, url, include).`
 
-const harvestSteps = (u, extra) => `Read ${RUN}/pages/${u.sid}.md and ${RUN}/notes/${u.sid}.struct.json (L1 terms a script already found).
+const readFiles = (u) => `Read ${RUN}/pages/${u.sid}.md and ${RUN}/notes/${u.sid}.struct.json (L1 terms a script already found).`
+const harvestSteps = (u, extra, source) => `${source || readFiles(u)}
 Harvest VERBATIM. You are a copier, not a summariser: over-include, never rank, never filter for importance, keep original wording.
 ${extra || ''}
 Write ${RUN}/notes/${u.sid}.json with the Write tool:
@@ -133,18 +138,20 @@ const pagePrompt = (u) => `You are a page worker in a web research run: fetch on
 ${CTX}
 URL: ${u.url}
 
-STEP 1. Fetch. Run:
-  python3 ${SKILL}/scripts/fetch.py ${RUN} ${u.sid} ${shq(u.url)}
-Exit 0 means pages/${u.sid}.md is ready; go to step 2.
+STEP 1. Fetch. Run this exact command once (copy it as is, keep the quotes):
+  ${FETCH} ${u.sid} ${shq(u.url)} --print
+Exit 0 means it worked: the output is a JSON line, the L1 terms, then the full page text. Go to step 2.
+Never run fetch.py again for this URL after it exited 0.
 Exit 4 means a hard failure (e.g. a PDF it could not convert). Do NOT use WebFetch; stop and return {"status":"failed","method":"curl"}.
 Exit 3 (any other failure): use the fallback. call WebFetch on the URL with this prompt:
   "Return the full main text of this page as markdown. Keep every heading, list, table, number, name and technical term verbatim. Do not summarise or shorten. Omit navigation, ads and cookie banners."
 Write the returned text to ${RUN}/pages/${u.sid}.md with the Write tool, then run:
-  python3 ${SKILL}/scripts/fetch.py ${RUN} ${u.sid} ${shq(u.url)} --from-file
+  ${FETCH} ${u.sid} ${shq(u.url)} --from-file --print
 If that also fails, stop and return {"status":"failed","method":"webfetch"}.
 
 STEP 2. Harvest.
-${harvestSteps(u)}
+${harvestSteps(u, '', `Harvest from what is already in your context: the fetch output (L1 terms a script already found, then the page text between "=== page" and "=== end of page ===") or, after the WebFetch fallback, the text you wrote.
+Do NOT cat, Read or re-fetch the page or the struct file. Only if the fetch output was cut short (no "=== end of page ===" line, or it says the output was saved to a file), Read ${RUN}/pages/${u.sid}.md once.`)}
 
 Return status, method (curl or webfetch), and recall, l1_terms, missing from the check output.`
 

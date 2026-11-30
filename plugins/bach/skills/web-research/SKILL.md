@@ -148,7 +148,7 @@ When the workflow-completion notification arrives, `CronDelete` the job first, t
 |---|---|
 | `workflow.js` | Orchestration (rounds, streaming pipeline, early/final judge, stop logic) and all agent prompts |
 | `scripts/init_run.py` | Frame → run folder, `run.json`, `args.json`, budgets, outcome-type spec text |
-| `scripts/fetch.py` | curl + HTML→markdown (stdlib only), PDF via `pdftotext`, bot-wall/JS-only detection, L1 terms, `--from-file` for the WebFetch fallback. Exit 0 ok · 3 → WebFetch fallback · 4 hard fail, no fallback (PDFs) |
+| `scripts/fetch.py` | curl + HTML→markdown (stdlib only), PDF via `pdftotext`, bot-wall/JS-only detection, L1 terms, `--from-file` for the WebFetch fallback, `--print` puts the L1 terms and page on stdout so the page agent needs one call. Exit 0 ok · 3 → WebFetch fallback · 4 hard fail, no fallback (PDFs) |
 | `scripts/structural_terms.py` | L1 terms: headings, bold, code, acronyms, capitalised n-grams |
 | `scripts/digest.py` | Interim snapshots: prints progress plus notes/judge passes not yet digested; `--mark` commits them; `--all` replays everything |
 | `scripts/record.py` | Rebuilds every CSV from the JSON files (file-locked); `--check` validates an item and computes harvest recall |
