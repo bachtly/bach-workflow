@@ -31,7 +31,10 @@ UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
 TIMEOUT = 20
 MAX_BYTES = 25_000_000
-MAX_CHARS = 500_000  # safety valve only; real pages rarely get near it
+# Page text handed to the harvest agent. The agent re-reads the page on every turn, so a 165k-char page
+# costs ~40k tokens per turn. Override per run with "budget": {"page_chars": N} in frame.json.
+MAX_CHARS = 60_000
+TABLE_SHARE = 1 / 3  # at most this share of the cap goes to tables salvaged from the cut tail
 PDF_MIN_CHARS = 200
 INSTALL_HINT = "install poppler for pdftotext: brew install poppler (macOS) / apt install poppler-utils"
 MIN_CHARS = 600
@@ -194,6 +197,67 @@ def pdf_to_text(raw, path):
         os.remove(tmp)
 
 
+def page_cap(run_dir):
+    budget = (record.read_json(os.path.join(run_dir, "run.json"), {}) or {}).get("budget") or {}
+    try:
+        return max(MIN_CHARS, int(budget.get("page_chars") or MAX_CHARS))
+    except (TypeError, ValueError):
+        return MAX_CHARS
+
+
+def clean_cut(text, limit):
+    """Longest prefix of text within limit that ends on a block boundary (paragraph, then line, then word)."""
+    if len(text) <= limit:
+        return text
+    head = text[:limit]
+    for sep in ("\n\n", "\n", " "):
+        i = head.rfind(sep)
+        if i >= limit * 0.8:
+            return head[:i].rstrip()
+    return head
+
+
+def find_tables(text):
+    """(start, block) for each markdown table (2+ lines starting with '|'), with the heading above it."""
+    tables, heading, rows, start, pos = [], "", [], 0, 0
+    for line in text.split("\n") + [""]:
+        s = line.strip()
+        if s.startswith("|"):
+            if not rows:
+                start = pos
+            rows.append(s)
+        else:
+            if len(rows) >= 2:
+                tables.append((start, (heading + "\n\n" if heading else "") + "\n".join(rows)))
+            rows = []
+            if s.startswith("#"):
+                heading = s
+        pos += len(line) + 1
+    return tables
+
+
+def cap_page(text, limit):
+    """Returns (text, truncated). Keeps the start of the page, cut on a clean boundary, plus whole tables
+    from the cut part while they fit, with visible markers so the harvest knows the page is partial."""
+    if len(text) <= limit:
+        return text, False
+    floor = len(clean_cut(text, int(limit * (1 - TABLE_SHARE))))
+    picked, used = [], 0
+    for start, t in find_tables(text):
+        if start >= floor and used + len(t) + 2 <= limit * TABLE_SHARE:
+            picked.append((start, t))
+            used += len(t) + 2
+    head = clean_cut(text, limit - used)
+    tables = [t for start, t in picked if start >= len(head)]
+    marker = f"\n\n[TRUNCATED: page cut at {len(head)} of {len(text)} chars"
+    if tables:
+        marker += f"; {len(tables)} table(s) from the cut part follow"
+    out = head + marker + "]\n"
+    if tables:
+        out += "\n" + "\n\n".join(tables) + "\n\n[END OF TRUNCATED PAGE]\n"
+    return out, True
+
+
 def finish(run_dir, sid, url, meta, code):
     record.write_json(os.path.join(run_dir, "fetch", sid + ".json"), meta)
     page = os.path.join(run_dir, "pages", sid + ".md")
@@ -230,6 +294,12 @@ def main():
         if len(text) < MIN_CHARS // 2:
             meta["reason"] = "webfetch returned too little text"
             finish(run_dir, sid, url, meta, 3)
+        full = len(text)
+        text, meta["truncated"] = cap_page(text, page_cap(run_dir))
+        if meta["truncated"]:
+            with open(page, "w", encoding="utf-8") as f:
+                f.write(text)
+            meta.update(chars=len(text), full_chars=full)
         meta["status"] = "ok"
         finish(run_dir, sid, url, meta, 0)
 
@@ -272,9 +342,10 @@ def main():
             meta["reason"] = "bot wall"
             finish(run_dir, sid, url, meta, 3)
 
-    meta["truncated"] = len(text) > MAX_CHARS
+    full = len(text)
+    text, meta["truncated"] = cap_page(text, page_cap(run_dir))
     if meta["truncated"]:
-        text = text[:MAX_CHARS] + "\n\n[truncated at %d chars]" % MAX_CHARS
+        meta["full_chars"] = full
     header = f"# {title}\n\nSource: {url}\n\n" if title else f"Source: {url}\n\n"
     with open(page, "w", encoding="utf-8") as f:
         f.write(header + text)

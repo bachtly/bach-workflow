@@ -140,7 +140,7 @@ When the workflow-completion notification arrives, `CronDelete` the job first (i
 - Flag low-quality, vendor-only, and undated sources.
 - Never edit the CSVs by hand. They are rebuilt from the JSON files by `record.py`.
 - PDFs are never sent to WebFetch. A PDF that `pdftotext` can't read (scanned, or download failed) is logged as failed in `sources.csv`.
-- HTML: boilerplate (nav, popups, and header/footer/aside outside `<main>`/`<article>`) is stripped. If stripping would remove more than 50% of the text, the full text is kept instead (`html_mode=raw`). Pages are truncated only beyond 500k characters, as a safety valve (`truncated=yes`).
+- HTML: boilerplate (nav, popups, and header/footer/aside outside `<main>`/`<article>`) is stripped. If stripping would remove more than 50% of the text, the full text is kept instead (`html_mode=raw`). Pages over 60k characters (`budget.page_chars`) are cut on a paragraph boundary, keeping the start plus whole tables from the cut part, with a visible `[TRUNCATED: ...]` marker (`truncated=yes`, `full_chars` in `fetch/<sid>.json`).
 - Don't reread URLs. The workflow dedupes on normalised URLs across all rounds.
 - If the workflow reports `dropped_by_cap > 0`, say so in the Method section. Truncation must never be silent.
 
