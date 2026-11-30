@@ -147,7 +147,7 @@ ${A.types_spec}
 In the SAME reply as that Write call, right after it, run: ${REC} --check notes/${u.sid}.json
 (Two tool calls in one message; they run in order, so the check sees the new file.)
 ok:true: return right away, using recall, l1_terms and missing from the check output. No other tool calls.
-ok:false: it names the exact problem (for bad JSON also the text "near" it). Fix only that, with Edit, and rerun the check in the same reply. Retry once.`
+ok:false: it names the exact problem (for bad JSON also the text "near" it). Fix only that (Edit; if you have no Edit tool, Write the file again) and rerun the check in the same reply. Retry once.`
 
 const pagePrompt = (u) => `You are a page worker in a web research run: fetch one page to disk, then harvest it. Work fast.
 ${CTX}
