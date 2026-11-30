@@ -148,54 +148,63 @@ const JUDGE_SCHEMA = {
 }
 
 // ---------------- prompts ----------------
-const searchPrompt = (q) => `You are a search-and-screen worker in a web research run. Work fast; do not research beyond these steps.
-${CTX}
+// Layout for prompt caching: every prompt is <KIND>_STATIC + TASK + this agent's values. The static part may use
+// only run-level values (topic, paths, types_spec, budget). Anything that differs between agents of one run
+// (query, qid, sid, URL, round, counts, sid lists, earlier queries) goes after TASK, at the end.
+// types_spec is fixed per run (init_run.py builds it from the frame), so the full spec stays in the static part:
+// a page agent can't know which types a page supports before reading it.
+// scripts/test_prompt_prefix.mjs checks that the static part is byte-identical across agents.
+const TASK = '\n\n=== THIS TASK ===\n'
 
-1. Run WebSearch with exactly this query: ${q.query}
+const SEARCH_STATIC = `You are a search-and-screen worker in a web research run. Work fast; do not research beyond these steps.
+${CTX}
+Your query, file and commands are under THIS TASK at the end.
+
+1. Run WebSearch with exactly the query given at the end.
 2. Take up to ${MAX_RESULTS} results in rank order. For each, decide include (worth fetching) or exclude, judging ONLY its title, URL and snippet.
    Include: likely relevant and substantive. Prefer primary sources (official docs, standards, papers, government, vendor engineering blogs, original research).
    Exclude: off-topic, SEO listicle or aggregator, thin page, stale for the recency need, login/paywall, video-only.
    reason: at most 8 words, starting with one of: relevant | primary | off-topic | seo | thin | outdated | paywall | other.
-3. Use the Write tool to write ${RUN}/search/${q.qid}.json with exactly:
-   {"qid":"${q.qid}","round":${q.round},"query":${JSON.stringify(q.query)},"origin":"${q.origin}","results":[{"rank":1,"url":"...","title":"...","snippet":"...","include":true,"reason":"..."}]}
+3. Use the Write tool to write the file given at the end, with exactly the JSON given there, results filled in.
    (snippet = whatever summary text the search gave; "" if none)
-4. Run: ${REC} --check search/${q.qid}.json
+4. Run the check command given at the end.
    If it prints ok:false, fix the file and run it again.
 Return the results list (rank, url, include).`
 
-const readFiles = (u) => `Read ${RUN}/pages/${u.sid}.md and ${RUN}/notes/${u.sid}.struct.json (L1 terms a script already found), both in one reply.`
-// sid/url are literal values for one page, or placeholders like <sid> when one prompt covers a batch.
-const harvestSteps = (u, extra, source) => `${source || readFiles(u)}
+const searchPrompt = (q) => SEARCH_STATIC + TASK + `Query: ${q.query}
+File: ${RUN}/search/${q.qid}.json
+JSON: {"qid":"${q.qid}","round":${q.round},"query":${JSON.stringify(q.query)},"origin":"${q.origin}","results":[{"rank":1,"url":"...","title":"...","snippet":"...","include":true,"reason":"..."}]}
+Check: ${REC} --check search/${q.qid}.json`
+
+// <sid> and <url> are placeholders; the values are under THIS TASK.
+const harvestSteps = ({ source, extra, next, model }) => `${source}
 Harvest VERBATIM. You are a copier, not a summariser: over-include, never rank, never filter for importance, keep original wording.
-${extra || ''}
-Write ${RUN}/notes/${u.sid}.json with the Write tool:
+${extra}
+Write ${RUN}/notes/<sid>.json with the Write tool:
 {
- "sid": "${u.sid}", "url": ${u.urlText || JSON.stringify(u.url)}, "title": "...",
+ "sid": "<sid>", "url": "<url>", "title": "...",
  "published": "YYYY-MM-DD or YYYY or \"\" if not on the page",
  "source_type": "primary | vendor | news | blog | forum | academic | gov | other",
  "quality_flags": ["undated" | "seo" | "vendor-claim" | "thin" | "outdated" ...],
  "terms": [{"term": "exact phrase from the page", "context": "<= 15 words around it"}],
  "claims": [{"claim": "one factual statement, paraphrased tightly", "quote": "<= 15 words verbatim or \"\"", "numbers": ["every number/stat with unit"]}],
  "analysis_rows": [ ...rows per the spec below, each with "type": "<type key>" ... ],
- "model": "${extra ? 'sonnet' : 'haiku'}"
+ "model": "${model}"
 }
 terms: every jargon term, named method, product, org, person, standard, metric, acronym (with expansion if given) the page uses about the topic. Usually 20-80 entries. Include the L1 terms that are meaningful.
 claims: every substantive claim and every number. Usually 10-40 entries.
 analysis_rows spec (only rows the page actually supports; [] if none):
 ${A.types_spec}
 
-In the SAME reply as that Write call, right after it, run: ${REC} --check notes/${u.sid}.json
+In the SAME reply as that Write call, right after it, run: ${REC} --check notes/<sid>.json
 (Two tool calls in one message; they run in order, so the check sees the new file.)
-ok:true: ${u.next || 'return right away, using recall, l1_terms and missing from the check output. No other tool calls.'}
+ok:true: ${next}
 ok:false: it names the exact problem (for bad JSON also the text "near" it). Fix only that (Edit; if you have no Edit tool, Write the file again) and rerun the check in the same reply. Retry once.`
 
-const batchPrompt = (batch) => `You are a page worker in a web research run: fetch ${batch.length === 1 ? 'one page' : `${batch.length} pages`} to disk in one call, then harvest each page. Work fast.
+const BATCH_STATIC = `You are a page worker in a web research run: fetch the pages listed under THIS TASK at the end to disk in one call, then harvest each page. Work fast.
 ${CTX}
-Pages (sid -> URL):
-${batch.map(u => `  ${u.sid} -> ${u.url}`).join('\n')}
 
-STEP 1. Fetch. Run this exact command once (copy it as is, keep the quotes):
-  ${FETCH} --batch ${batch.map(u => `${u.sid} ${shq(u.url)}`).join(' ')}
+STEP 1. Fetch. Run the fetch command given at the end exactly once (copy it as is, keep the quotes).
 It always exits 0 and prints one JSON line that sorts every sid into one list:
   printed: fetched and fits this worker's budget. "parts" says how many parts each one has.
   fallback: the plain fetch failed; get it with WebFetch (step 3).
@@ -211,32 +220,52 @@ Skip this step if printed is empty.
 STEP 3. Harvest each printed page, in order, then each fallback page. ONE page per reply.
 For a fallback page: call WebFetch on its URL with this prompt:
   "Return the full main text of this page as markdown. Keep every heading, list, table, number, name and technical term verbatim. Do not summarise or shorten. Omit navigation, ads and cookie banners."
-Write the returned text to ${RUN}/pages/<sid>.md with the Write tool, then run that page's command:
-${batch.map(u => `  ${u.sid}: ${FETCH} ${u.sid} ${shq(u.url)} --from-file --print`).join('\n')}
+Write the returned text to ${RUN}/pages/<sid>.md with the Write tool, then run that page's fallback command given at the end.
 If that fails, that page is failed (method "webfetch"); go on with the next page.
 
-For each page (<sid> and <url> are that page's values from the list above):
-${harvestSteps({ sid: '<sid>', urlText: '"<url>"', next: 'go on with the next page. Do not reread earlier pages.' }, '',
-  `Harvest from what is already in your context: that page's parts from step 2 or, after the WebFetch fallback, the text you wrote.
-Do NOT cat, Read or re-fetch a page or a struct file. Only if a part's output says it was saved to a file, Read that file once.`)}
+For each page (<sid> and <url> are that page's values from the list at the end):
+${harvestSteps({
+  source: `Harvest from what is already in your context: that page's parts from step 2 or, after the WebFetch fallback, the text you wrote.
+Do NOT cat, Read or re-fetch a page or a struct file. Only if a part's output says it was saved to a file, Read that file once.`,
+  extra: '',
+  next: 'go on with the next page. Do not reread earlier pages.',
+  model: 'haiku',
+})}
 A page whose check still fails after the retry is failed; go on with the next page. One bad page must not stop the others.
 
 Expected turns: 1) fetch, 2) show all parts in one reply, 3) one reply per page: Write its note + check it, 4) return.
 Return pages: one entry per printed, fallback and failed sid, with sid, status, method (curl or webfetch), and recall, l1_terms, missing from that page's check output. Return deferred: the deferred list from the fetch output, unchanged.`
 
-const reharvestPrompt = (u, missing) => `You are a re-harvest worker. A cheaper model harvested this page but missed many terms the page clearly marks as important. Redo the harvest properly and overwrite the notes file.
+const batchPrompt = (batch) => BATCH_STATIC + TASK + `Pages (sid -> URL):
+${batch.map(u => `  ${u.sid} -> ${u.url}`).join('\n')}
+Fetch command (step 1):
+  ${FETCH} --batch ${batch.map(u => `${u.sid} ${shq(u.url)}`).join(' ')}
+Fallback commands (step 3, only for that page):
+${batch.map(u => `  ${u.sid}: ${FETCH} ${u.sid} ${shq(u.url)} --from-file --print`).join('\n')}`
+
+const REHARVEST_STATIC = `You are a re-harvest worker. A cheaper model harvested the page under THIS TASK at the end but missed many terms the page clearly marks as important. Redo the harvest properly and overwrite the notes file.
 ${CTX}
-${harvestSteps(u, `The previous harvest missed these marked-up terms, among others: ${missing.join(' | ')}`)}
+${harvestSteps({
+  source: `Read ${RUN}/pages/<sid>.md and ${RUN}/notes/<sid>.struct.json (L1 terms a script already found), both in one reply.`,
+  extra: 'The previous harvest missed the marked-up terms listed at the end, among others.',
+  next: 'return right away, using recall, l1_terms and missing from the check output. No other tool calls.',
+  model: 'sonnet',
+})}
 
 Return status "ok", method "reharvest", and recall, l1_terms, missing from the check output.`
 
-const judgePrompt = (round, sids, priorQueries) => `You are the judge for round ${round} of a web research run. Effort is low: be decisive, batch your reading, do not search the web.
+const reharvestPrompt = (u, missing) => REHARVEST_STATIC + TASK + `sid: ${u.sid}
+url: ${JSON.stringify(u.url)}
+Missed terms: ${missing.join(' | ')}`
+
+const JUDGE_STATIC = `You are a judge for one round of a web research run. Effort is low: be decisive, batch your reading, do not search the web.
 ${CTX}
 Outcome types: ${(A.types || []).join(', ')}
+The round, this round's notes, the output file and the earlier queries are under THIS TASK at the end.
 
 Read:
 - ${RUN}/terms.csv (terms from earlier rounds; empty in round 1)
-- the harvest notes of this round: ${sids.map(s => `notes/${s}.json`).join(', ')} (all under ${RUN})
+- the harvest notes of this round listed at the end (all under ${RUN})
 You may open a raw page (${RUN}/pages/<sid>.md) only if a note looks thin.
 
 Do:
@@ -245,15 +274,21 @@ Do:
 3. Mark the top ${TERMS_PER_ROUND} new, unexpanded terms as status "queued" (the rest: "kept" or "dropped"; terms expanded in earlier rounds stay "expanded").
 4. new_facts = number of claims in this round's notes that add information not already known from earlier rounds.
 5. Expand queries (origin "expand"), only when warranted: contradiction between sources -> query for a primary source; an important single-source claim -> corroboration query; a key number -> query for its original source and date; recency gap -> query with "latest" or the current year; only vendor or one-sided sources -> a "limitations", "criticism" or "vs" query; a named entity central to the topic -> query for its official page.
-6. next_queue: the queued terms phrased as term + topic context (e.g. "RAG chunking strategy", not "chunking"), plus the expand queries. At most ${MAX_QUERIES}. Never repeat or trivially rephrase these earlier queries: ${JSON.stringify(priorQueries)}
+6. next_queue: the queued terms phrased as term + topic context (e.g. "RAG chunking strategy", not "chunking"), plus the expand queries. At most ${MAX_QUERIES}. Never repeat or trivially rephrase the earlier queries listed at the end.
 7. Stop check. stop=true if ANY: answered (every key question of the topic has >=2 independent sources); saturation (under 20% of this round's terms are new, or new_facts < 3); drift (most new terms are off-topic). The orchestrator separately enforces the fetch budget and source repetition.
 
-Write ${RUN}/judge/${round}-final.json with the Write tool:
-{"round":${round},"phase":"final","terms":[{"term":"...","score":7,"freq":3,"centrality":3,"novelty":1,"status":"queued|kept|dropped|expanded","sources":["sid",...]}],
+Write the file given at the end with the Write tool:
+{"round":<round>,"phase":"final","terms":[{"term":"...","score":7,"freq":3,"centrality":3,"novelty":1,"status":"queued|kept|dropped|expanded","sources":["sid",...]}],
  "new_terms":0,"new_facts":0,"contradictions":[{"topic":"...","sides":["sid: claim","sid: claim"]}],
  "next_queue":[{"query":"...","origin":"term|expand"}],"stop":{"stop":false,"reason":"..."}}
-Then run: ${REC} --check judge/${round}-final.json  (fix and rerun if ok:false)
+Then run the check command given at the end (fix and rerun if ok:false).
 Return new_terms, total_terms_seen, new_facts, next_queue, stop, stop_reason.`
+
+const judgePrompt = (round, sids, priorQueries) => JUDGE_STATIC + TASK + `round: ${round}
+Notes of this round: ${sids.map(s => `notes/${s}.json`).join(', ')}
+Earlier queries: ${JSON.stringify(priorQueries)}
+File: ${RUN}/judge/${round}-final.json
+Check: ${REC} --check judge/${round}-final.json`
 
 // ---------------- run ----------------
 const seen = new Set()
