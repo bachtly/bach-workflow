@@ -4,7 +4,7 @@ export const meta = {
   whenToUse: 'Invoked by the web-research skill after the Frame step; needs args from run.json',
   phases: [
     { title: 'Search', detail: 'Haiku per query: WebSearch + screen', model: 'haiku' },
-    { title: 'Pages', detail: 'Haiku per URL: fetch to disk + verbatim harvest (Sonnet re-harvest on low recall)', model: 'haiku' },
+    { title: 'Pages', detail: 'Haiku per URL: fetch to disk + verbatim harvest', model: 'haiku' },
     { title: 'Judge', detail: 'Opus low: one judge per round, once all notes are in', model: 'opus' },
   ],
 }
@@ -24,7 +24,6 @@ const MAX_RESULTS = B.max_results || 10   // results screened per query
 const MAX_QUERIES = B.max_queries || 8    // queries per round after round 1
 const MAX_ROUNDS = B.max_rounds || 8
 const TERMS_PER_ROUND = B.terms_per_round || 5
-const RECALL_MIN = 0.5
 if (!RUN || !SKILL || !A.topic || !(A.queue || []).length) throw new Error('args need run_dir, skill_dir, topic, queue')
 
 const CTX = `Research topic: ${A.topic}
@@ -124,10 +123,8 @@ ${CTX}
    If it prints ok:false, fix the file and run it again.
 Return the results list (rank, url, include).`
 
-const readFiles = (u) => `Read ${RUN}/pages/${u.sid}.md and ${RUN}/notes/${u.sid}.struct.json (L1 terms a script already found).`
-const harvestSteps = (u, extra, source) => `${source || readFiles(u)}
+const harvestSteps = (u, source) => `${source}
 Harvest VERBATIM. You are a copier, not a summariser: over-include, never rank, never filter for importance, keep original wording.
-${extra || ''}
 Write ${RUN}/notes/${u.sid}.json with the Write tool:
 {
  "sid": "${u.sid}", "url": ${JSON.stringify(u.url)}, "title": "...",
@@ -137,7 +134,7 @@ Write ${RUN}/notes/${u.sid}.json with the Write tool:
  "terms": [{"term": "exact phrase from the page", "context": "<= 15 words around it"}],
  "claims": [{"claim": "one factual statement, paraphrased tightly", "quote": "<= 15 words verbatim or \"\"", "numbers": ["every number/stat with unit"]}],
  "analysis_rows": [ ...rows per the spec below, each with "type": "<type key>" ... ],
- "model": "${extra ? 'sonnet' : 'haiku'}"
+ "model": "haiku"
 }
 terms: every jargon term, named method, product, org, person, standard, metric, acronym (with expansion if given) the page uses about the topic. Usually 20-80 entries. Include the L1 terms that are meaningful.
 claims: every substantive claim and every number. Usually 10-40 entries.
@@ -163,16 +160,10 @@ Write the returned text to ${RUN}/pages/${u.sid}.md with the Write tool, then ru
 If that also fails, stop and return {"status":"failed","method":"webfetch"}.
 
 STEP 2. Harvest.
-${harvestSteps(u, '', `Harvest from what is already in your context: the fetch output (L1 terms a script already found, then the page text between "=== page" and "=== end of page ===") or, after the WebFetch fallback, the text you wrote.
+${harvestSteps(u, `Harvest from what is already in your context: the fetch output (L1 terms a script already found, then the page text between "=== page" and "=== end of page ===") or, after the WebFetch fallback, the text you wrote.
 Do NOT cat, Read or re-fetch the page or the struct file. Only if the fetch output was cut short (no "=== end of page ===" line, or it says the output was saved to a file), Read ${RUN}/pages/${u.sid}.md once.`)}
 
 Return status, method (curl or webfetch), and recall, l1_terms, missing from the check output.`
-
-const reharvestPrompt = (u, missing) => `You are a re-harvest worker. A cheaper model harvested this page but missed many terms the page clearly marks as important. Redo the harvest properly and overwrite the notes file.
-${CTX}
-${harvestSteps(u, `The previous harvest missed these marked-up terms, among others: ${missing.join(' | ')}`)}
-
-Return status "ok", method "reharvest", and recall, l1_terms, missing from the check output.`
 
 const judgePrompt = (round, sids, priorQueries) => `You are the judge for round ${round} of a web research run. Effort is low: be decisive, batch your reading, do not search the web.
 ${CTX}
@@ -240,13 +231,6 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
       return pipeline(
         picked,
         (u) => worker('research-page', pagePrompt(u), { label: `page ${u.sid}`, phase: 'Pages', model: 'haiku', effort: 'low', schema: PAGE_SCHEMA }),
-        (p, u) => {
-          if (p && p.status === 'ok' && p.recall !== null && p.recall !== undefined && p.recall < RECALL_MIN && (p.l1_terms || 0) >= 5) {
-            log(`${u.sid}: recall ${p.recall}, Sonnet re-harvest`)
-            return agent(reharvestPrompt(u, p.missing || []), { label: `reharvest ${u.sid}`, phase: 'Pages', model: 'sonnet', effort: 'low', schema: PAGE_SCHEMA })
-          }
-          return p
-        },
         (p, u) => {
           if (p && p.status === 'ok') sids.push(u.sid)
           return p

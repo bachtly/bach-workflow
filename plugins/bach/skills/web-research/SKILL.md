@@ -17,8 +17,7 @@ A streaming expand-and-read loop. It is fast because it runs cheap agents in par
 | 1 Search + screen | Haiku · low (`bach:research-search`) | 1 agent per query, streaming | `search/<qid>.json` |
 | — Dedupe + cap | workflow script (no model) | in-memory, race-free | — |
 | 2 Fetch + harvest | `fetch.py` (curl) → WebFetch fallback; Haiku · low harvests verbatim (`bach:research-page`) | 1 agent per URL, streaming | `pages/`, `fetch/`, `notes/<sid>.json`, `notes/<sid>.struct.json` |
-| — Recall check | `record.py` (L1 script terms vs L2 Haiku terms) | per page | `_recall` in the note |
-| 2b Re-harvest | Sonnet · low | only pages with recall < 0.5 | overwrites the note |
+| — Recall log | `record.py` (L1 acronyms + named entities vs the Haiku note); logged only, nothing acts on it | per page | `_recall` in the note, `recall` in `sources.csv` |
 | 3 Judge | Opus · low | 1 batch per round, once all notes are in (the only barrier) | `judge/<r>-final.json` |
 | 3c Interim snapshot | main loop (you) via `CronCreate` | deeper/deepest only: every 5 min, delta only (`digest.py`) | `snapshots/interim.md`, same HTML artifact URL |
 | 4 Report | main loop (you) | once | `report.md`, HTML artifact (replaces interim, if any) |
@@ -79,7 +78,7 @@ The fetch cap is the real limit, and there are no minimum rounds. To override a 
 
 Call `Workflow` with `scriptPath: <skill_dir>/workflow.js` and `args: <the printed JSON object>`. Pass it as a JSON object, not a string.
 
-The script loops over rounds on its own: search+screen → dedupe/cap → fetch+harvest (+ Sonnet re-harvest) → judge → stop check → next round. Don't poll its status; you are notified when it finishes. The 5-min snapshot cron (3c, deeper/deepest only) reads files on disk only. If it is interrupted, relaunch with `resumeFromRunId`.
+The script loops over rounds on its own: search+screen → dedupe/cap → fetch+harvest → judge → stop check → next round. Don't poll its status; you are notified when it finishes. The 5-min snapshot cron (3c, deeper/deepest only) reads files on disk only. If it is interrupted, relaunch with `resumeFromRunId`.
 
 Stop conditions:
 
@@ -149,9 +148,9 @@ When the workflow-completion notification arrives, `CronDelete` the job first (i
 | `../../agents/research-search.md`, `../../agents/research-page.md` | Lean worker agent types: short system prompt, only the tools each step needs, no MCP tools, no CLAUDE.md. If the plugin wasn't reloaded and they are missing, `workflow.js` logs it and falls back to the default agent |
 | `scripts/init_run.py` | Frame → run folder, `run.json`, `args.json`, budgets, outcome-type spec text |
 | `scripts/fetch.py` | curl + HTML→markdown (stdlib only), PDF via `pdftotext`, bot-wall/JS-only detection, L1 terms, `--from-file` for the WebFetch fallback, `--print` puts the L1 terms and page on stdout so the page agent needs one call. Exit 0 ok · 3 → WebFetch fallback · 4 hard fail, no fallback (PDFs) |
-| `scripts/structural_terms.py` | L1 terms: headings, bold, code, acronyms, capitalised n-grams |
+| `scripts/structural_terms.py` | L1 terms: headings, bold, code, acronyms, named entities (capitalised n-grams in prose), other capitalised n-grams |
 | `scripts/digest.py` | Interim snapshots: prints progress plus notes/judge passes not yet digested; `--mark` commits them; `--all` replays everything |
-| `scripts/record.py` | Rebuilds every CSV from the JSON files (file-locked); `--check` validates an item and computes harvest recall |
+| `scripts/record.py` | Rebuilds every CSV from the JSON files (file-locked); `--check` validates an item and logs harvest recall (diagnostic only) |
 | `references/outcome-types.json` | Columns and harvest hints per outcome type |
 
 Run folder: `run.json`, `args.json`, `queries.csv`, `sources.csv`, `terms.csv`, `rounds.csv`, `analysis_<type>.csv`, `search/`, `pages/`, `fetch/`, `notes/`, `judge/`, `snapshots/` (`interim.md`, `state.json`; deeper/deepest only), `report.md`, `report.html`.
