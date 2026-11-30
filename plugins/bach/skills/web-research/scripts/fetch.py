@@ -4,6 +4,8 @@
 Usage:
   fetch.py <run_dir> <sid> <url>               curl-style fetch -> pages/<sid>.md
   fetch.py <run_dir> <sid> <url> --from-file   page was already written by the agent (WebFetch fallback)
+  --print   on success, also print the L1 terms and (curl only) the page itself after the JSON line,
+            so the page agent harvests from this one call without re-reading the file
 
 Writes pages/<sid>.md, fetch/<sid>.json, notes/<sid>.struct.json, then rebuilds the CSVs.
 Prints one JSON line. Exit codes:
@@ -258,25 +260,44 @@ def cap_page(text, limit):
     return out, True
 
 
-def finish(run_dir, sid, url, meta, code):
+def show_output(sid, text, terms, with_page):
+    """--print: put the L1 terms (and the page) on stdout so the agent needs no extra Read/cat turn."""
+    # Windows pipes default to the ANSI code page; page text is arbitrary Unicode.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    print(f"=== L1 terms ({len(terms)}) ===")
+    print(" | ".join(t["term"] for t in terms))
+    if with_page:
+        print(f"=== page pages/{sid}.md ({len(text)} chars) ===")
+        print(text)
+        print("=== end of page ===")
+
+
+def finish(run_dir, sid, url, meta, code, show=None):
+    """show: None, "terms" or "page" (only with --print, only on success)."""
     record.write_json(os.path.join(run_dir, "fetch", sid + ".json"), meta)
     page = os.path.join(run_dir, "pages", sid + ".md")
+    text, terms = "", []
     if meta["status"] == "ok":
         with open(page, encoding="utf-8", errors="replace") as f:
-            struct = {"sid": sid, "terms": structural_terms.extract(f.read())}
-        record.write_json(os.path.join(run_dir, "notes", sid + ".struct.json"), struct)
-        meta["l1_terms"] = len(struct["terms"])
+            text = f.read()
+        terms = structural_terms.extract(text)
+        record.write_json(os.path.join(run_dir, "notes", sid + ".struct.json"), {"sid": sid, "terms": terms})
+        meta["l1_terms"] = len(terms)
     record.rebuild(run_dir)
     print(json.dumps(meta))
+    if show and meta["status"] == "ok":
+        show_output(sid, text, terms, show == "page")
     sys.exit(code)
 
 
 def main():
     args = sys.argv[1:]
     from_file = "--from-file" in args
-    args = [a for a in args if a != "--from-file"]
+    show = "--print" in args
+    args = [a for a in args if a not in ("--from-file", "--print")]
     if len(args) != 3:
-        sys.exit("usage: fetch.py <run_dir> <sid> <url> [--from-file]")
+        sys.exit("usage: fetch.py <run_dir> <sid> <url> [--from-file] [--print]")
     run_dir, sid, url = args
     for d in ("pages", "fetch", "notes"):
         os.makedirs(os.path.join(run_dir, d), exist_ok=True)
@@ -301,7 +322,8 @@ def main():
                 f.write(text)
             meta.update(chars=len(text), full_chars=full)
         meta["status"] = "ok"
-        finish(run_dir, sid, url, meta, 0)
+        # the agent wrote this text itself, so it already has it: print only the L1 terms
+        finish(run_dir, sid, url, meta, 0, show="terms" if show else None)
 
     # A PDF never goes to the WebFetch fallback: fail loudly instead (exit 4).
     pdf_fail = 4 if is_pdf_url(url) else 3
@@ -350,7 +372,7 @@ def main():
     with open(page, "w", encoding="utf-8") as f:
         f.write(header + text)
     meta.update(status="ok", title=title[:200], chars=len(text))
-    finish(run_dir, sid, url, meta, 0)
+    finish(run_dir, sid, url, meta, 0, show="page" if show else None)
 
 
 if __name__ == "__main__":
