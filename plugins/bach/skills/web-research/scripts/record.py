@@ -271,11 +271,27 @@ def recall_of(run_dir, sid, note):
     return round(1 - len(missing) / len(l1), 2), len(l1), missing
 
 
+def bad_json(path, rel):
+    """Say exactly what is wrong, so the agent fixes it in one retry instead of guessing."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = f.read()
+    except OSError:
+        return {"ok": False, "error": f"{rel} does not exist; write it, then rerun this check"}
+    try:
+        json.loads(raw)
+    except ValueError as e:
+        pos = getattr(e, "pos", 0) or 0
+        return {"ok": False, "error": f"{rel} is not valid JSON: {e}. Fix that spot (Edit) and rerun this check",
+                "near": raw[max(0, pos - 80):pos + 40]}
+    return {"ok": False, "error": f"{rel} must be one JSON object {{...}}; rewrite it"}
+
+
 def check(run_dir, rel):
     path = os.path.join(run_dir, rel)
     d = read_json(path)
     if not isinstance(d, dict):
-        return {"ok": False, "error": f"{rel} is missing or not valid JSON; rewrite it"}
+        return bad_json(path, rel)
     kind = rel.split("/")[0]
     need = {"search": ["qid", "query", "results"], "notes": ["sid", "url", "terms", "claims"],
             "judge": ["round", "phase", "terms", "next_queue", "stop"]}.get(kind, [])
@@ -299,6 +315,8 @@ def main():
     if not a:
         sys.exit("usage: record.py <run_dir> [--check <rel.json>]")
     run_dir = a[0]
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows pipes default to the ANSI code page
     out = {"ok": True}
     if len(a) == 3 and a[1] == "--check":
         with locked(run_dir):
