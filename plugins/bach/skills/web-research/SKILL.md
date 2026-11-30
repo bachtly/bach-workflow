@@ -14,9 +14,9 @@ A streaming expand-and-read loop. It is fast because it runs cheap agents in par
 | Step | Who | Shape | Writes |
 |---|---|---|---|
 | 0 Frame | main loop (you), low effort | once | `frame.json` → `init_run.py` → run folder |
-| 1 Search + screen | Haiku · low | 1 agent per query, streaming | `search/<qid>.json` |
+| 1 Search + screen | Haiku · low (`bach:research-search`) | 1 agent per query, streaming | `search/<qid>.json` |
 | — Dedupe + cap | workflow script (no model) | in-memory, race-free | — |
-| 2 Fetch + harvest | `fetch.py` (curl) → WebFetch fallback; Haiku · low harvests verbatim | 1 agent per URL, streaming | `pages/`, `fetch/`, `notes/<sid>.json`, `notes/<sid>.struct.json` |
+| 2 Fetch + harvest | `fetch.py` (curl) → WebFetch fallback; Haiku · low harvests verbatim (`bach:research-page`) | 1 agent per URL, streaming | `pages/`, `fetch/`, `notes/<sid>.json`, `notes/<sid>.struct.json` |
 | — Recall check | `record.py` (L1 script terms vs L2 Haiku terms) | per page | `_recall` in the note |
 | 2b Re-harvest | Sonnet · low | only pages with recall < 0.5 | overwrites the note |
 | 3a Early judge | Opus · low | 1 batch at ≥50% of the round's notes | `judge/<r>-interim.json` |
@@ -149,6 +149,7 @@ When the workflow-completion notification arrives, `CronDelete` the job first (i
 | Path | Purpose |
 |---|---|
 | `workflow.js` | Orchestration (rounds, streaming pipeline, early/final judge, stop logic) and all agent prompts |
+| `../../agents/research-search.md`, `../../agents/research-page.md` | Lean worker agent types: short system prompt, only the tools each step needs, no MCP tools, no CLAUDE.md. If the plugin wasn't reloaded and they are missing, `workflow.js` logs it and falls back to the default agent |
 | `scripts/init_run.py` | Frame → run folder, `run.json`, `args.json`, budgets, outcome-type spec text |
 | `scripts/fetch.py` | curl + HTML→markdown (stdlib only), PDF via `pdftotext`, bot-wall/JS-only detection, L1 terms, `--from-file` for the WebFetch fallback. Exit 0 ok · 3 → WebFetch fallback · 4 hard fail, no fallback (PDFs) |
 | `scripts/structural_terms.py` | L1 terms: headings, bold, code, acronyms, capitalised n-grams |

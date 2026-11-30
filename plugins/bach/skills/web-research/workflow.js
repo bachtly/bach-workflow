@@ -46,6 +46,19 @@ function normUrl(u) {
     return `${m[1].toLowerCase()}://${host}${path}${q.length ? '?' + q.join('&') : ''}`
   } catch (e) { return String(u) }
 }
+// Search and page workers run as lean plugin agents (bach:research-search / bach:research-page):
+// a short system prompt, a minimal tool allowlist (no MCP tools) and no CLAUDE.md.
+// Falls back to the default workflow agent if the type isn't registered (plugin not reloaded).
+const missingTypes = new Set()
+async function worker(type, prompt, opts) {
+  if (!missingTypes.has(type)) {
+    try { return await agent(prompt, { ...opts, agentType: `bach:${type}` }) } catch (e) {
+      if (!missingTypes.has(type)) log(`${type} agent type unavailable (${e}); using the default agent`)
+      missingTypes.add(type)
+    }
+  }
+  return agent(prompt, opts)
+}
 const shq = s => `'${String(s).replace(/'/g, `'\\''`)}'`
 const pad = n => String(n).padStart(2, '0')
 
@@ -215,7 +228,7 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   await pipeline(
     queries,
     // stage 1: search + screen (one Haiku per query)
-    (q) => agent(searchPrompt(q), { label: `search ${q.qid}`, phase: 'Search', model: 'haiku', effort: 'low', schema: SEARCH_SCHEMA }),
+    (q) => worker('research-search', searchPrompt(q), { label: `search ${q.qid}`, phase: 'Search', model: 'haiku', effort: 'low', schema: SEARCH_SCHEMA }),
     // stage 2: dedupe in-script (single-threaded, race-free), cap, then stream each URL through fetch+harvest
     (res, q) => {
       const results = (res && res.results) || []
@@ -235,7 +248,7 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
       if (searchesDone === queries.length) { expected = fetched - rounds.reduce((a, r) => a + r.fetched, 0); maybeEarly() }
       return pipeline(
         picked,
-        (u) => agent(pagePrompt(u), { label: `page ${u.sid}`, phase: 'Pages', model: 'haiku', effort: 'low', schema: PAGE_SCHEMA }),
+        (u) => worker('research-page', pagePrompt(u), { label: `page ${u.sid}`, phase: 'Pages', model: 'haiku', effort: 'low', schema: PAGE_SCHEMA }),
         (p, u) => {
           if (p && p.status === 'ok' && p.recall !== null && p.recall !== undefined && p.recall < RECALL_MIN && (p.l1_terms || 0) >= 5) {
             log(`${u.sid}: recall ${p.recall}, Sonnet re-harvest`)
