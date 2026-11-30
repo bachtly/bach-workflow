@@ -16,7 +16,7 @@ A streaming expand-and-read loop. It is fast because it runs cheap agents in par
 | 0 Frame | main loop (you), low effort | once | `frame.json` → `init_run.py` → run folder |
 | 1 Search + screen | Haiku · low (`bach:research-search`) | 1 agent per query, streaming | `search/<qid>.json` |
 | — Dedupe + cap | workflow script (no model) | in-memory, race-free | — |
-| 2 Fetch + harvest | `fetch.py` (curl) → WebFetch fallback; Haiku · low harvests verbatim (`bach:research-page`) | 1 agent per URL, streaming | `pages/`, `fetch/`, `notes/<sid>.json`, `notes/<sid>.struct.json` |
+| 2 Fetch + harvest | `fetch.py --batch` (curl) → WebFetch fallback; Haiku · low harvests verbatim (`bach:research-page`) | 1 agent per batch of up to 5 of a query's URLs, streaming | `pages/`, `fetch/`, `notes/<sid>.json`, `notes/<sid>.struct.json` |
 | — Recall check | `record.py` (L1 script terms vs L2 Haiku terms) | per page | `_recall` in the note |
 | 2b Re-harvest | Sonnet · low | only pages with recall < 0.5 | overwrites the note |
 | 3 Judge | Opus · low | 1 batch per round, once all notes are in (the only barrier) | `judge/<r>-final.json` |
@@ -64,6 +64,25 @@ Infer the types from the wording when it is obvious ("how do teams handle…" �
 | max rounds (safety) | 3 | 6 | 10 |
 
 The fetch cap is the real limit, and there are no minimum rounds. To override a budget, add `"budget": {...}` to `frame.json`.
+
+### Page batches and context fit
+
+One page agent harvests up to `batch_pages` (default 5) of one query's screened-in URLs, in rank order, so the base context (~15k tokens with the lean agent, ~35k without) and its cache write are paid once per batch instead of once per page. `fetch.py --batch` fetches them in parallel in one call and takes pages in order while their text fits `batch_chars` (default 150k chars, about 40k tokens). The first page with content always goes in. The agent then shows them all in one reply with `fetch.py --show <sid> <k>`, in parts under 20KB each, because Claude Code moves a Bash result over about 25KB to a file and shows only a 2KB preview. A page that needs the WebFetch fallback reserves 30k chars. The rest are listed as `deferred`. The workflow puts them first in that query's next batch, where `fetch.py` reuses the copy on disk. So every batch harvests at least one page, and every URL is harvested once or logged as failed. The agent writes and checks one note per reply, so a bad page does not lose the others. Turns: fetch, show, one per page, return (5 pages: 8 turns, against 15 for one agent per page). A crashed agent loses only its first page; the rest are retried in the next batch.
+
+Worst case for one agent, at about 3.75 chars per token:
+
+| Part | Tokens |
+|---|---|
+| base context (system prompt, tools, this task) | ~15k with the lean `research-page` agent, ~36k without |
+| page text: `batch_chars` 150k chars | ~40k |
+| notes it writes (measured: a note is about 0.8x its page) | ~32-40k |
+| **total** | **~90-115k**, under Haiku's 200k window |
+
+Each page is already capped at `page_chars` (60k) when it is fetched, so the default budget always holds at least two full pages. A first page bigger than `batch_chars` (only if you set `batch_chars` below `page_chars`) goes in on its own.
+
+### Prompt layout
+
+Every agent prompt in `workflow.js` is a static part, then `=== THIS TASK ===`, then that agent's values (query, qid, sids, URLs, round, earlier queries). The static part uses only run-level values (topic, paths, `types_spec`, budget), so it is byte-identical for every agent of one kind in a run. `scripts/test_prompt_prefix.mjs` checks this. Keep new per-agent values below the marker.
 
 ## Procedure
 
@@ -145,10 +164,11 @@ When the workflow-completion notification arrives, `CronDelete` the job first (i
 
 | Path | Purpose |
 |---|---|
-| `workflow.js` | Orchestration (rounds, streaming pipeline, judge, stop logic) and all agent prompts |
+| `workflow.js` | Orchestration (rounds, streaming pipeline, judge, stop logic) and all agent prompts (static part first, per-agent values last) |
 | `../../agents/research-search.md`, `../../agents/research-page.md` | Lean worker agent types: short system prompt, only the tools each step needs, no MCP tools, no CLAUDE.md. If the plugin wasn't reloaded and they are missing, `workflow.js` logs it and falls back to the default agent |
+| `scripts/test_prompt_prefix.mjs` | Runs `workflow.js` with stub agents and checks each prompt kind shares one static prefix: `node scripts/test_prompt_prefix.mjs` |
 | `scripts/init_run.py` | Frame → run folder, `run.json`, `args.json`, budgets, outcome-type spec text |
-| `scripts/fetch.py` | curl + HTML→markdown (stdlib only), PDF via `pdftotext`, bot-wall/JS-only detection, L1 terms, `--from-file` for the WebFetch fallback, `--print` puts the L1 terms and page on stdout so the page agent needs one call. Exit 0 ok · 3 → WebFetch fallback · 4 hard fail, no fallback (PDFs) |
+| `scripts/fetch.py` | curl + HTML→markdown (stdlib only), PDF via `pdftotext`, bot-wall/JS-only detection, L1 terms, `--from-file` for the WebFetch fallback, `--print` puts the L1 terms and page on stdout so the page agent needs one call, `--batch` fetches up to 5 pages, keeps those within the `batch_chars` budget and lists the rest as deferred, `--show <sid> <k>` prints part k of a kept page. Exit 0 ok · 3 → WebFetch fallback · 4 hard fail, no fallback (PDFs) |
 | `scripts/structural_terms.py` | L1 terms: headings, bold, code, acronyms, capitalised n-grams |
 | `scripts/digest.py` | Interim snapshots: prints progress plus notes/judge passes not yet digested; `--mark` commits them; `--all` replays everything |
 | `scripts/record.py` | Rebuilds every CSV from the JSON files (file-locked); `--check` validates an item and computes harvest recall; on bad JSON it prints the parse error and the text near it, so one retry fixes it |

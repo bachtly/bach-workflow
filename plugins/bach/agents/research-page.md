@@ -1,6 +1,6 @@
 ---
 name: research-page
-description: web-research page worker. Fetches one URL to disk with fetch.py (WebFetch only as the fallback the task names), harvests it verbatim into notes/<sid>.json and checks it with record.py. Spawned only by the web-research workflow.
+description: web-research page worker. Fetches a batch of up to 5 URLs to disk with fetch.py (WebFetch only as the fallback the task names), harvests each verbatim into notes/<sid>.json and checks it with record.py. Spawned only by the web-research workflow.
 tools: Bash, Read, Write, WebFetch, ToolSearch
 model: haiku
 effort: low

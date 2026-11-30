@@ -1,4 +1,5 @@
-// Smoke test for workflow.js with stubbed agents: one judge call per round, no interim pass.
+// Smoke test for workflow.js with stubbed agents: one judge call per round, no interim pass, and page
+// agents run per batch of a query's URLs, with deferred pages retried in the next batch.
 // Run: node plugins/bach/skills/web-research/scripts/test_workflow.mjs
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -19,12 +20,19 @@ const pipeline = (items, ...stages) => Promise.all(items.map(async (it) => {
 
 const calls = []
 let n = 0
+const deferredOnce = new Set()
 const agent = async (prompt, opts) => {
   calls.push({ prompt, ...opts })
   if (opts.phase === 'Search') {
     return { results: [1, 2, 3, 4].map(rank => ({ rank, url: `https://example.com/${++n}`, include: true })) }
   }
-  if (opts.phase === 'Pages') return { status: 'ok', recall: 1, l1_terms: 0 }
+  if (opts.phase === 'Pages') {
+    // batch prompt lists its pages as "  <sid> -> <url>"; the first batch of each query defers its last page
+    const sids = [...prompt.matchAll(/^  (r\d+q\d+-\d+) -> /gm)].map(m => m[1])
+    const deferred = sids.length > 1 && !deferredOnce.has(sids[0].split('-')[0]) ? [sids.at(-1)] : []
+    deferredOnce.add(sids[0].split('-')[0])
+    return { pages: sids.filter(s => !deferred.includes(s)).map(sid => ({ sid, status: 'ok', recall: 1, l1_terms: 0 })), deferred }
+  }
   if (opts.phase === 'Judge') {
     const round = calls.filter(c => c.phase === 'Judge').length
     return { new_terms: 3, new_facts: 5, stop: false, next_queue: [{ query: `next query ${round}`, origin: 'term' }] }
@@ -48,4 +56,12 @@ for (const j of judges) {
 }
 // the round judge sees every harvested note of its round
 assert.equal((judges[0].prompt.match(/notes\/r1q\d+-\d+\.json/g) || []).length, res.rounds[0].included)
+// pages: one agent per batch, lean agent type, every picked URL harvested exactly once
+const pages = calls.filter(c => c.phase === 'Pages')
+for (const p of pages) assert.equal(p.agentType, 'bach:research-page')
+const queries = calls.filter(c => c.phase === 'Search').length
+assert.equal(pages.length, queries * 2, 'one batch per query plus one for its deferred page')
+const harvested = res.rounds.reduce((a, r) => a + r.included, 0)
+assert.equal(harvested, queries * 4, 'every picked URL harvested once')
+assert.equal(res.fetched, harvested)
 console.log(`ok: ${res.rounds.length} rounds, ${judges.length} judge calls, stop: ${res.stop_reason}`)
