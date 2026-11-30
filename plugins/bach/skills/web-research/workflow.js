@@ -141,8 +141,10 @@ claims: every substantive claim and every number. Usually 10-40 entries.
 analysis_rows spec (only rows the page actually supports; [] if none):
 ${A.types_spec}
 
-Then run: ${REC} --check notes/${u.sid}.json
-If ok:false, fix and rerun.`
+In the SAME reply as that Write call, right after it, run: ${REC} --check notes/${u.sid}.json
+(Two tool calls in one message; they run in order, so the check sees the new file.)
+ok:true: return right away, using recall, l1_terms and missing from the check output. No other tool calls.
+ok:false: it names the exact problem (for bad JSON also the text "near" it). Fix only that (Edit; if you have no Edit tool, Write the file again) and rerun the check in the same reply. Retry once.`
 
 const pagePrompt = (u) => `You are a page worker in a web research run: fetch one page to disk, then harvest it. Work fast.
 ${CTX}
@@ -163,6 +165,7 @@ STEP 2. Harvest.
 ${harvestSteps(u, `Harvest from what is already in your context: the fetch output (L1 terms a script already found, then the page text between "=== page" and "=== end of page ===") or, after the WebFetch fallback, the text you wrote.
 Do NOT cat, Read or re-fetch the page or the struct file. Only if the fetch output was cut short (no "=== end of page ===" line, or it says the output was saved to a file), Read ${RUN}/pages/${u.sid}.md once.`)}
 
+Expected: 3 turns in total. 1) fetch. 2) Write the note + check it, in one reply. 3) return.
 Return status, method (curl or webfetch), and recall, l1_terms, missing from the check output.`
 
 const judgePrompt = (round, sids, priorQueries) => `You are the judge for round ${round} of a web research run. Effort is low: be decisive, batch your reading, do not search the web.
