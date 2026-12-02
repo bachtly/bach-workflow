@@ -12,6 +12,10 @@ HTML path: LaTeXML <figure class="ltx_figure|ltx_table">; <img>/<object> images 
 page URL, <table class="ltx_tabular"> is parsed into header/rows (colspan/rowspan repeated).
 PDF path: PyMuPDF (pip install pymupdf). Finds "Figure k"/"Table k" caption blocks, clips the region
 between caption and the nearest body-text block, tightens it to images/drawings/text and renders at 2x.
+Every SVG also gets a PNG preview (<name>.preview.png, PyMuPDF, 2x) because the Read tool cannot display SVG;
+the manifest item records it as "preview" (or "previews", parallel to "images"). If SVG rendering fails, the
+preview is the PDF crop of the same figure ("preview_source": "pdf"). The page keeps the SVG (sharp, zoomable);
+previews are for viewing only and are not published. Reader: view the preview, not the SVG.
 Prints a summary; warnings go to stderr. Exit 0 even with warnings.
 """
 import argparse, json, os, re, sys, urllib.request, urllib.parse
@@ -363,7 +367,44 @@ def extract_pdf(pdf_path, outdir, n, only=None):
     return out
 
 # ---------------------------------------------------------------- main ----
+def make_previews(items, out, n, pdf_getter):
+    """PNG preview for every SVG image of every item; fall back to a PDF crop of the figure."""
+    need_pdf = []
+    for it in items:
+        imgs = it.get("images") or ([it["image"]] if it.get("image") else [])
+        if not any(i.lower().endswith(".svg") for i in imgs): continue
+        prev, ok = [], True
+        for im in imgs:
+            if not im.lower().endswith(".svg"): prev.append(im); continue
+            dst = os.path.splitext(im)[0] + ".preview.png"
+            try:
+                import pymupdf as fz
+            except ImportError:
+                import fitz as fz
+            try:
+                doc = fz.open(os.path.join(out, "site", im))
+                pm = doc[0].get_pixmap(matrix=fz.Matrix(2, 2), alpha=False)
+                pm.save(os.path.join(out, "site", dst)); prev.append(dst)
+            except Exception as e:
+                warn(it["label"], "SVG preview failed:", e); ok = False; break
+        if ok:
+            it["preview"] = prev[0]
+            if len(prev) > 1: it["previews"] = prev
+        else: need_pdf.append(it)
+    if need_pdf:
+        try:
+            pp = pdf_getter()
+            got = {g["label"]: g for g in extract_pdf(pp, out, n, only={i["label"] for i in need_pdf})}
+            for it in need_pdf:
+                g = got.get(it["label"])
+                if g: it["preview"] = g["image"]; it["preview_source"] = "pdf"
+                else: warn(it["label"], "no preview could be made")
+        except Exception as e:
+            warn("PDF preview fallback failed:", e)
+
 def main():
+    try: sys.stdout.reconfigure(errors="replace")
+    except Exception: pass
     ap = argparse.ArgumentParser()
     ap.add_argument("src"); ap.add_argument("--out", required=True); ap.add_argument("--n", type=int, default=1)
     ap.add_argument("--base"); ap.add_argument("--mode", choices=["html", "pdf"])
@@ -412,12 +453,20 @@ def main():
         except Exception as e:
             warn("PDF fill failed:", e)
     items.sort(key=lambda x: x["order"])
+    def pdf_getter():
+        pid = re.search(r"arxiv\.org/(?:html|pdf|abs)/([^?#/]+?)(?:\.pdf)?$", src)
+        if mode == "pdf" and os.path.exists(os.path.join(out, f"paper_{a.n}.pdf")): return os.path.join(out, f"paper_{a.n}.pdf")
+        if not pid: raise RuntimeError("no PDF source known")
+        data, _, _ = fetch("https://arxiv.org/pdf/" + re.sub(r"v\d+$", "", pid.group(1)))
+        pp = os.path.join(out, f"paper_{a.n}.pdf"); open(pp, "wb").write(data); return pp
+    make_previews(items, out, a.n, pdf_getter)
     man = os.path.join(out, "data", f"figures_{a.n}.json")
     json.dump({"paper": a.n, "mode": mode, "items": items}, open(man, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     nf = sum(i["kind"] == "figure" for i in items); nt = len(items) - nf
     print(f"{mode}: {nf} figures, {nt} tables -> {man}")
     for i in items:
         what = ("text %d chars" % len(i["text"])) if "text" in i else ("table %dx%d" % (len(i["table"]["rows"]), len(i["table"]["rows"][0]) if i["table"]["rows"] else 0)) if "table" in i else ", ".join(i.get("images") or [i.get("image", "NONE")])
+        if i.get("preview"): what += " [preview " + i["preview"] + "]"
         print(f"  {i['label']:<12} {i['order']:.3f} {what} | {i['caption'][:60]}")
 
 if __name__ == "__main__":

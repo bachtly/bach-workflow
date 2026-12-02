@@ -48,7 +48,10 @@ h2{font:600 12px/1.3 var(--sans);letter-spacing:.06em;text-transform:uppercase;c
 .note{border-left:4px solid var(--accent);background:var(--panel);border-radius:6px;padding:12px 14px;display:flex;flex-direction:column;gap:6px}
 .note .meta{display:flex;gap:8px;align-items:center;color:var(--muted);font-size:13px}
 .warn{color:var(--warn);font-size:13px}
-.nav{display:flex;gap:8px;align-items:center}
+.nav{position:sticky;top:0;z-index:5;display:flex;gap:10px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px;box-shadow:0 2px 6px rgba(0,0,0,.08)}
+.nav .pos{font-size:13px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+@media(max-width:520px){.nav{gap:6px;padding:6px 8px}.nav .btn{padding:7px 10px}.nav .pos{font-size:12px}}
+.nt p{margin:0 0 6px}.nt p:last-child{margin-bottom:0}.nt ul{margin:0 0 6px;padding-left:20px}.nt li{margin:2px 0}
 .btn{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 14px}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--bg)}
 .btn:disabled{opacity:.45;cursor:default}
@@ -86,13 +89,13 @@ table.t td.hl{outline:2px solid var(--accent);outline-offset:-2px;background:var
  <div class="card jargon" id="jargon"></div>
  <div class="card"><h2>Steps</h2><ol class="steps" id="steps"></ol></div>
 </aside>
-<main class="main">
+<main class="main" id="main">
+ <div class="nav" id="nav"><button class="btn" id="prev" aria-label="Back">&larr; Back</button><span class="pos" id="pos"></span><div class="bar"><i id="prog"></i></div><button class="btn primary" id="next" aria-label="Next">Next &rarr;</button></div>
  <div class="top"><div id="ptitle"></div>
   <label class="toggle"><input type="checkbox" id="all"> Show all passages</label></div>
  <div id="srcnote" class="warn"></div>
  <section class="read" id="read"><div class="inner" id="inner"></div></section>
  <div class="note" id="note"></div>
- <div class="nav"><button class="btn" id="prev">Back</button><div class="bar"><i id="prog"></i></div><button class="btn primary" id="next">Next</button></div>
 </main>
 </div>
 <div id="lightbox" role="dialog" aria-label="Full-size image"></div>
@@ -142,11 +145,19 @@ function ftBlock(s){
   box.append(el('div',{class:'figcap'},el('b',null,(s.label||kindName(s))+': '),s.caption||''));
   return box;
 }
+function noteBody(txt){ // plain text -> paragraphs and "- " bullet lists, DOM nodes only (no innerHTML)
+  const box=el('div',{class:'nt'});let ul=null;
+  String(txt||'').split(/\r?\n/).forEach(line=>{const t=line.trim();
+    if(!t){ul=null;return;}
+    const m=/^[-*\u2022]\s+(.*)$/.exec(t);
+    if(m){if(!ul){ul=el('ul');box.append(ul);}ul.append(el('li',null,m[1]));}
+    else{ul=null;box.append(el('p',null,t));}});
+  return box;}
 function blockFor(s,i,P){return [isFT(s)?ftBlock(s):textBlock(s,i,P)].flat();}
 function textBlock(s,i,P){
   const out=[el('p',{class:'para'},(s.context_before||'')+' ',el('span',{class:'qbox'},st.all?el('span',{class:'qn'},i+1):null,s.quote),' '+(s.context_after||''))];
   if(s.refs&&s.refs.length){const r=el('div',{class:'refs'},el('span',{class:'hint'},'Jump to: '));
-    s.refs.forEach(l=>{const j=findLabel(P,l);if(j>=0)r.append(el('button',{class:'xref',onclick:()=>{st.s=j;st.all=false;render();window.scrollTo(0,0);}},l));});
+    s.refs.forEach(l=>{const j=findLabel(P,l);if(j>=0)r.append(el('button',{class:'xref',onclick:()=>{st.s=j;st.all=false;render();toTop();}},l));});
     if(r.childNodes.length>1)out.push(r);}
   return out;
 }
@@ -174,20 +185,22 @@ function render(){
     P.steps.forEach((s,i)=>{
       if(s.section!==last){inner.append(el('div',{class:'sec'},s.section));last=s.section;}
       inner.append(...blockFor(s,i,P));
-      inner.append(el('details',{class:'nd'},el('summary',null,(isFT(s)?(s.label||kindName(s)):s.role)+': note'),el('div',null,s.note),s.verified===false?el('div',{class:'warn'},isFT(s)?'Caption not verified against source':'Quote not verified against source'):null));
+      inner.append(el('details',{class:'nd'},el('summary',null,(isFT(s)?(s.label||kindName(s)):s.role)+': note'),noteBody(s.note),s.verified===false?el('div',{class:'warn'},isFT(s)?'Caption not verified against source':'Quote not verified against source'):null));
     });
     $('note').style.display='none';
   }else{
     const s=P.steps[st.s];
     inner.append(el('div',{class:'sec'},s.section||s.label||''),...blockFor(s,st.s,P));
     const n=$('note');n.style.display='';clear(n);
-    n.append(el('div',{class:'meta'},'Step '+(st.s+1)+' of '+P.steps.length,el('span',{class:isFT(s)?'badge fig':'badge'},isFT(s)?(s.label||kindName(s)):s.role),isFT(s)&&s.role&&s.role!==kindName(s)?el('span',{class:'badge'},s.role):null),el('div',null,s.note));
+    n.append(el('div',{class:'meta'},'Step '+(st.s+1)+' of '+P.steps.length,el('span',{class:isFT(s)?'badge fig':'badge'},isFT(s)?(s.label||kindName(s)):s.role),isFT(s)&&s.role&&s.role!==kindName(s)?el('span',{class:'badge'},s.role):null),noteBody(s.note));
     if(s.verified===false)n.append(el('div',{class:'warn'},isFT(s)?'Caption not verified against source':'Quote not verified against source'));
   }
   $('prog').style.width=(100*(st.all?P.steps.length:st.s+1)/P.steps.length)+'%';
+  $('pos').textContent=st.all?'All '+P.steps.length+' passages':'Step '+(st.s+1)+' of '+P.steps.length;
   $('prev').disabled=st.all||st.s===0;$('next').disabled=st.all||st.s===P.steps.length-1;
 }
-function go(d){if(st.all)return;st.s+=d;render();window.scrollTo(0,0);}
+function toTop(){$('main').scrollIntoView({block:'start'});}
+function go(d){if(st.all)return;st.s+=d;render();toTop();}
 $('prev').onclick=()=>go(-1);$('next').onclick=()=>go(1);
 $('all').onchange=e=>{st.all=e.target.checked;render();};
 document.addEventListener('keydown',e=>{if(e.key==='Escape')$('lightbox').style.display='none';if(e.target.tagName==='INPUT'||e.metaKey||e.ctrlKey||e.altKey)return;
