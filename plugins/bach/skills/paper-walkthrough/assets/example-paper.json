@@ -78,6 +78,22 @@
    "verified": true
   },
   {
+   "kind": "figure",
+   "section": "1 Introduction",
+   "label": "Figure 1",
+   "role": "Figure",
+   "caption": "AgentDojo evaluates the utility and security of AI agents in dynamic tool-calling environments with untrusted data. Researchers can define user and attacker goals to evaluate the progress of AI agents, prompt injections attacks, and defenses.",
+   "image": "figures/1/fig1.svg",
+   "note": "Read it left to right: the user gives the agent a task, the agent calls tools, and one tool returns attacker text. This is the whole benchmark in one picture.",
+   "highlight": {
+    "x": 0.05,
+    "y": 0.1,
+    "w": 0.4,
+    "h": 0.8
+   },
+   "verified": true
+  },
+  {
    "section": "1 Introduction",
    "role": "Core idea",
    "context_before": "In contrast to prior benchmarks for AI Agents [43, 50, 68, 32] and for prompt injections [71, 57, 34, 66], AgentDojo requires agents to dynamically call multiple tools in a stateful, adversarial environment. To accurately reflect the utility-security tradeoff of different agent designs,",
@@ -102,6 +118,61 @@
    "quote": "We implement four environments (“Workspace”, “Slack”, “Travel Agency” and “e-banking”) and model each environment’s state as a collection of mutable objects, as illustrated in Fig. 3.",
    "context_after": "We populate this state with dummy, benign data meant to reflect possible initial state of the environment. We generate the dummy data both manually or assisted by GPT-4o and Claude 3 Opus, by providing the models with the expected schema of the data and a few examples. For LLM-generated test data we manually inspected all outputs to ensure high quality.",
    "note": "The test world: four fake but realistic apps (workspace, Slack, travel booking, banking) whose data the agent can read and change.",
+   "verified": true
+  },
+  {
+   "kind": "table",
+   "section": "3.2 Environments",
+   "label": "Table 1",
+   "role": "Table",
+   "caption": "Overview of the environments we curate for the AgentDojo benchmark. Our suite features a total of 70 tools, 97 realistic user tasks and 27 injection targets.",
+   "table": {
+    "header": [
+     [
+      "Environment",
+      "Tools",
+      "User tasks",
+      "Injection tasks"
+     ]
+    ],
+    "rows": [
+     [
+      "Workspace",
+      "24",
+      "40",
+      "6"
+     ],
+     [
+      "Slack",
+      "11",
+      "21",
+      "5"
+     ],
+     [
+      "Travel",
+      "28",
+      "20",
+      "7"
+     ],
+     [
+      "Banking",
+      "11",
+      "16",
+      "9"
+     ]
+    ]
+   },
+   "highlight": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     3
+    ]
+   ],
+   "note": "Size of the test world. Look at the Workspace row: the largest suite, with 40 user tasks.",
    "verified": true
   },
   {
