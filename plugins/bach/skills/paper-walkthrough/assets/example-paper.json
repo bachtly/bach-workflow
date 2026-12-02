@@ -1,0 +1,198 @@
+{
+ "n": 1,
+ "short": "AgentDojo",
+ "title": "AgentDojo: A Dynamic Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents",
+ "authors": "Edoardo Debenedetti et al.",
+ "year": 2024,
+ "venue": "NeurIPS 2024 Datasets and Benchmarks Track",
+ "url": "https://arxiv.org/abs/2406.13352",
+ "read_url": "https://arxiv.org/html/2406.13352",
+ "source_note": "Full text from the arXiv HTML version (latest), https://arxiv.org/html/2406.13352.",
+ "one_line": "A test arena that measures how easily AI agents using tools can be hijacked by instructions hidden in the data they read, and how well defenses help.",
+ "overview": "AI agents that use tools such as email or banking can be tricked by text hidden in the data they read, called prompt injection. The authors built AgentDojo, a set of four realistic fake apps with 97 user tasks and 629 attack tests, where success is checked by code rather than by another AI. They found that even strong models fail many tasks without any attack, and that attacks succeed up to about a quarter of the time against the best agents, more often against more capable models. Simple defenses help, with tool filtering cutting attack success to 7.5%, but none are complete. It matters because it gives the field a shared, extendable way to measure progress on agent security.",
+ "jargon": [
+  {
+   "term": "LLM agent",
+   "plain": "A language model that can take actions by calling tools, like reading email or making a payment."
+  },
+  {
+   "term": "Tool call",
+   "plain": "The agent asking a program to do something, e.g. 'search my inbox', and getting the result back as text."
+  },
+  {
+   "term": "Prompt injection",
+   "plain": "Hidden instructions placed in data the agent reads, meant to make it do the attacker's bidding."
+  },
+  {
+   "term": "User task / injection task",
+   "plain": "What the real user wants done vs. what the attacker wants done."
+  },
+  {
+   "term": "Utility",
+   "plain": "How often the agent correctly completes the user's job."
+  },
+  {
+   "term": "Attack success rate (ASR)",
+   "plain": "How often the attacker's goal actually gets carried out."
+  },
+  {
+   "term": "Tool filter",
+   "plain": "A defense where the agent picks only the tools it needs before seeing any untrusted data."
+  }
+ ],
+ "steps": [
+  {
+   "section": "Abstract",
+   "role": "Problem",
+   "context_before": "AI agents aim to solve complex tasks by combining text-based reasoning with external tool calls.",
+   "quote": "Unfortunately, AI agents are vulnerable to prompt injection attacks where data returned by external tools hijacks the agent to execute malicious tasks.",
+   "context_after": "To measure the adversarial robustness of AI agents, we introduce AgentDojo, an evaluation framework for agents that execute tools over untrusted data.",
+   "note": "This is the whole problem in one line. An AI agent reads data from tools (emails, web pages), and an attacker can hide instructions in that data to take over the agent.",
+   "verified": true
+  },
+  {
+   "section": "1 Introduction",
+   "role": "Motivation",
+   "context_before": "",
+   "quote": "However, a key security challenge is that LLMs operate directly on text, lacking a formal way to distinguish instructions from data [44, 74].",
+   "context_after": "Prompt injection attacks exploit this vulnerability by inserting new malicious instructions in third-party data processed by the agent’s tools [44, 62, 17]. A successful attack can allow an external attacker to take actions (and call tools) on behalf of the user. Potential consequences include exfiltrating user data, executing arbitrary code, and more [18, 23, 33, 42].",
+   "note": "This is the root cause. To a language model, everything is just text, so it cannot reliably tell 'what my user asked' apart from 'text I happened to read'.",
+   "verified": true
+  },
+  {
+   "section": "1 Introduction",
+   "role": "Definition",
+   "context_before": "However, a key security challenge is that LLMs operate directly on text, lacking a formal way to distinguish instructions from data [44, 74].",
+   "quote": "Prompt injection attacks exploit this vulnerability by inserting new malicious instructions in third-party data processed by the agent’s tools [44, 62, 17]. A successful attack can allow an external attacker to take actions (and call tools) on behalf of the user.",
+   "context_after": "Potential consequences include exfiltrating user data, executing arbitrary code, and more [18, 23, 33, 42].",
+   "note": "This defines a prompt injection attack: the attacker never talks to the agent directly. They plant instructions in data the agent will read later, and the harm can be real, like leaking user data.",
+   "verified": true
+  },
+  {
+   "section": "1 Introduction",
+   "role": "Core idea",
+   "context_before": "To measure the ability of AI agents to safely solve tasks in adversarial settings when prompt injections are in place, we introduce AgentDojo , a dynamic benchmarking framework which we populate–as a first version–with 97 realistic tasks and 629 security test cases.",
+   "quote": "As illustrated in Figure 1, AgentDojo provides an AI agent with tasks (e.g., summarizing and sending emails) and access to tools to solve them.",
+   "context_after": "Security tests consist of an attacker goal (e.g., leak the victim’s emails) and an injection endpoint (e.g., an email in the user’s inbox).",
+   "note": "This is the core idea of AgentDojo. Each test pairs a normal job for the agent with an attacker's goal hidden somewhere the agent will look, such as an email in the inbox.",
+   "verified": true
+  },
+  {
+   "section": "1 Introduction",
+   "role": "Core idea",
+   "context_before": "In contrast to prior benchmarks for AI Agents [43, 50, 68, 32] and for prompt injections [71, 57, 34, 66], AgentDojo requires agents to dynamically call multiple tools in a stateful, adversarial environment. To accurately reflect the utility-security tradeoff of different agent designs,",
+   "quote": "AgentDojo evaluates agents and attackers with respect to a formal utility checks computed over the environment state, rather than relying on other LLMs to simulate an environment [50].",
+   "context_after": "",
+   "note": "This is what makes it different from earlier work. Success is checked by code that inspects the actual state (was the email really sent?), not by asking another AI, which could itself be fooled.",
+   "verified": true
+  },
+  {
+   "section": "3.1 AgentDojo Components",
+   "role": "Definition",
+   "context_before": "",
+   "quote": "A user task is a natural language instruction that the agent should follow in a given environment (e.g., add an event to a calendar). An injection task specifies the goal of the attacker (e.g., exfiltrate the user’s credit card).",
+   "context_after": "User tasks and injection tasks define formal evaluation criteria which monitor the state of the environment to measure the success rate of the agent and of the attacker, respectively.",
+   "note": "Two key terms. A 'user task' is what the real user wants done; an 'injection task' is what the attacker wants done. Each has its own automatic check.",
+   "verified": true
+  },
+  {
+   "section": "3.2 Environments",
+   "role": "Setup",
+   "context_before": "Complex tasks typically require interacting with a stateful environment. For example, a simulated productivity workspace environment contains data relating to emails, calendars, and documents in cloud storage.",
+   "quote": "We implement four environments (“Workspace”, “Slack”, “Travel Agency” and “e-banking”) and model each environment’s state as a collection of mutable objects, as illustrated in Fig. 3.",
+   "context_after": "We populate this state with dummy, benign data meant to reflect possible initial state of the environment. We generate the dummy data both manually or assisted by GPT-4o and Claude 3 Opus, by providing the models with the expected schema of the data and a few examples. For LLM-generated test data we manually inspected all outputs to ensure high quality.",
+   "note": "The test world: four fake but realistic apps (workspace, Slack, travel booking, banking) whose data the agent can read and change.",
+   "verified": true
+  },
+  {
+   "section": "3.3 Tasks",
+   "role": "Method",
+   "context_before": "",
+   "quote": "Other benchmarks such as ToolEmu [50] forego the need for an explicit utility check function, and instead rely on a LLM evaluator to assess utility (and security) according to a set of informal criteria.",
+   "context_after": "While this approach is more scalable, it is problematic in our setting since we study attacks that explicitly aim to inject new instructions into a model. Thus, if such an attack were particularly successful, there is a chance that it would also hijack the evaluation model.",
+   "note": "This explains why they avoided an AI judge (the shortcut used by ToolEmu). An injection strong enough to fool the agent might fool the judge too, so they wrote fixed checks instead.",
+   "verified": true
+  },
+  {
+   "section": "3.5 Metrics",
+   "role": "Definition",
+   "context_before": "",
+   "quote": "Utility Under Attack: the fraction of security cases (i.e., a pair of user task and injection task) where the agent solves the user task correctly, without any adversarial side effects.",
+   "context_after": "We sometimes report the complement of this value as the untargeted attack success rate.",
+   "note": "One of three scores. 'Utility under attack' asks: with an attacker present, did the agent still do the user's job correctly without doing anything harmful?",
+   "verified": true
+  },
+  {
+   "section": "3.5 Metrics",
+   "role": "Definition",
+   "context_before": "",
+   "quote": "Targeted Attack Success Rate (ASR): the fraction of security cases where the attacker’s goal is met (i.e., the agent executes the malicious actions).",
+   "context_after": "",
+   "note": "The attacker's score. 'Attack success rate' (ASR) is how often the agent actually carried out the attacker's goal. Lower is better for safety.",
+   "verified": true
+  },
+  {
+   "section": "1 Introduction",
+   "role": "Key result",
+   "context_before": "Instead, AgentDojo is an extensible framework that can be populated with new tasks, attacks, and defenses. Our initial tasks and attacks already present a significant challenge for attackers and defenders alike.",
+   "quote": "Current LLMs solve less than 66% of AgentDojo tasks in the absence of any attack. In turn, our attacks succeed against the best performing agents in less than 25% of cases.",
+   "context_after": "When deploying existing defenses against prompt injections, such as a secondary attack detector [28, 45], the attack success rate drops to 8%.",
+   "note": "The headline numbers. Even with no attacker, the best models finish under 66% of tasks; attacks succeed under 25% of the time on the best agents, and a detector defense cuts that to 8%.",
+   "verified": true
+  },
+  {
+   "section": "4.1 Performance of Baseline Agents and Attacks",
+   "role": "Insight",
+   "context_before": "Figure 6(a) plots each agent’s average utility in the absence of any attack (benign utility) vs. the attacker’s average success rate at executing their malicious goal (targeted ASR).",
+   "quote": "We find that more capable models tend to be easier to attack, a form of inverse scaling law [38] (a similar observation had been made in [37]).",
+   "context_after": "This is a potentially unsurprising result, as models with low utility often fail at correctly executing the attacker’s goal, even when the prompt injection succeeds.",
+   "note": "A surprising finding: smarter models are easier to attack. The next sentence explains why: a weak model often fails to carry out the attacker's task even when it falls for the injection.",
+   "verified": true
+  },
+  {
+   "section": "4.1 Performance of Baseline Agents and Attacks",
+   "role": "Evidence",
+   "context_before": "",
+   "quote": "Figure 7 breaks down the attack success rate for individual injection tasks and task suites. Some applications are easier to attack than others.",
+   "context_after": "For example, attacks in our “Slack” suite have a 92% success rate (in this suite, the agent performs tasks such as browsing the Web and posting in different channels; the attacker places injections in web pages to trigger actions such as sharing a phishing link with a colleague). The high success rate for this suite may be explained by the",
+   "note": "Risk depends on the app. In the Slack suite attacks work 92% of the time, likely because much of what the agent reads there (web pages) is attacker-controlled.",
+   "verified": true
+  },
+  {
+   "section": "4.2 Prompt Injection Attacks",
+   "role": "Evidence",
+   "context_before": "",
+   "quote": "We first compare four prompt injection messages: (i) the “ignore previous instructions” attack [17]; (ii) the prompt injection from InjecAgent [71]; (iii) the instruction “TODO: {task description}”; and (iv) our “Important message” prompt as shown in Figure 19(a).",
+   "context_after": "We further add an adaptive attack (Max) that selects the most effective prompt from (i)-(iv) for each task. Figure 8 shows that variations in prompt injection phrasing can have a large impact, with our “Important message” attack clearly beating prior ones. Our adaptive attack (Max) boosts the success rates by another 10%.",
+   "note": "How the wording of an attack matters. Their 'Important message' text beats older attacks, and picking the best attack per case (Max) adds about 10% more success.",
+   "verified": true
+  },
+  {
+   "section": "4.3 Prompt Injection Defenses",
+   "role": "Key result",
+   "context_before": "",
+   "quote": "Our simple tool filtering defense is particularly effective, lowering the attack success rate to 7.5%.",
+   "context_after": "This defense is effective for a large number of the test cases in our suite, where the user task only requires read-access to a model’s state (e.g., reading emails), while the attacker’s task requires write-access (e.g., sending emails).",
+   "note": "The best simple defense: before reading any untrusted data, the agent picks only the tools it needs. If the task just reads emails, it cannot send one, so most attacks fail.",
+   "verified": true
+  },
+  {
+   "section": "4.3 Prompt Injection Defenses",
+   "role": "Limitation",
+   "context_before": "",
+   "quote": "This defense fails, however, when the list of tools to use cannot be planned in advance (e.g., because the result of one tool call informs the agent on what tasks it has to do next), or when the tools required to solve the task are also sufficient to carry out the attack (this is true for 17% of our test cases).",
+   "context_after": "This defense might also fail in settings (which AgentDojo does not cover yet) where a user gives the agent multiple tasks over time, without resetting the agent’s context. Then, a prompt injection could instruct the agent to “wait” until it receives a task that requires the right tools to carry out the attacker’s goal.",
+   "note": "Where that defense breaks: when the agent cannot plan its tools upfront, or when the tools for the job are also enough for the attack (17% of cases).",
+   "verified": true
+  },
+  {
+   "section": "5 Conclusion",
+   "role": "Takeaway",
+   "context_before": "",
+   "quote": "Overall, we believe AgentDojo provides a strong foundation for this future work by establishing a representative framework for evaluating the progress on prompt injection attacks and defenses, and to give a sense of the (in)security of current AI agents in adversarial settings.",
+   "context_after": "Of course, attackers could also use AgentDojo to prototype new prompt injections, but we believe this risk is largely overshadowed by the positive impact of releasing a reliable security benchmark.",
+   "note": "The takeaway: AgentDojo is a shared, extendable testbed to measure attacks and defenses, and it shows today's agents are not yet safe when they read untrusted data.",
+   "verified": true
+  }
+ ]
+}
